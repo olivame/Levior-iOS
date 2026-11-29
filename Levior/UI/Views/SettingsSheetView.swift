@@ -12,6 +12,7 @@ struct SettingsSheetView: View {
     @State private var tdtInput: String = ""
     @State private var tunnelHostInput: String = "10.7.0.1"
     @State private var showPairingImporter: Bool = false
+    @State private var discoveredPairingFiles: [URL] = []
 
     private var isDark: Bool {
         colorScheme == .dark
@@ -177,6 +178,37 @@ struct SettingsSheetView: View {
                                             .buttonStyle(LeviorTapButtonStyle())
                                         }
 
+                                        if !discoveredPairingFiles.isEmpty && viewModel.pairingFileInfo?.isValid != true {
+                                            ForEach(discoveredPairingFiles, id: \.path) { fileURL in
+                                                HStack(spacing: 8) {
+                                                    Image(systemName: "doc.badge.gearshape")
+                                                        .font(.system(size: 13))
+                                                        .foregroundStyle(accent)
+                                                    Text("发现本地文件：\(fileURL.lastPathComponent)")
+                                                        .font(.system(size: 11.5, weight: .medium))
+                                                        .foregroundStyle(primaryInk)
+                                                        .lineLimit(1)
+                                                    Spacer(minLength: 4)
+                                                    Button("一键导入") {
+                                                        viewModel.importPairingFile(from: fileURL)
+                                                    }
+                                                    .font(.system(size: 11.5, weight: .semibold))
+                                                    .foregroundStyle(LeviorPalette.ctaContent(isDark: isDark))
+                                                    .padding(.horizontal, 9)
+                                                    .padding(.vertical, 4)
+                                                    .background(Capsule().fill(LeviorPalette.ctaContainer(isDark: isDark)))
+                                                    .buttonStyle(LeviorTapButtonStyle())
+                                                }
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 7)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                        .fill(accentSoft)
+                                                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(accent.opacity(0.28), lineWidth: 1))
+                                                )
+                                            }
+                                        }
+
                                         Rectangle().fill(hairline).frame(height: 1)
 
                                         // Step 2: Loopback VPN & Developer Mode
@@ -236,14 +268,11 @@ struct SettingsSheetView: View {
                                                 .buttonStyle(LeviorTapButtonStyle())
 
                                                 Button {
-                                                    if let appURL = URL(string: "stosvpn://"),
-                                                       UIApplication.shared.canOpenURL(appURL) {
-                                                        openURL(appURL)
-                                                    } else if let repoURL = URL(string: "https://apps.apple.com/search?term=StosVPN") {
-                                                        openURL(repoURL)
+                                                    if let url = URL(string: "https://github.com/jkcoxson/idevice_pair/releases") {
+                                                        openURL(url)
                                                     }
                                                 } label: {
-                                                    Label("StosVPN", systemImage: "arrow.up.right.square")
+                                                    Label("电脑配对工具", systemImage: "laptopcomputer.and.iphone")
                                                         .font(.system(size: 12, weight: .semibold))
                                                         .foregroundStyle(primaryInk)
                                                         .frame(maxWidth: .infinity)
@@ -650,14 +679,14 @@ struct SettingsSheetView: View {
             amapInput = viewModel.config.amapWebKey
             tdtInput = viewModel.config.tiandituToken
             tunnelHostInput = viewModel.config.tunnelHost
+            discoveredPairingFiles = LeviorStore.shared.discoverLocalPairingFiles()
         }
-        .fileImporter(
-            isPresented: $showPairingImporter,
-            allowedContentTypes: [.propertyList, .xml, .data]
-        ) { result in
-            if case let .success(url) = result {
+        .sheet(isPresented: $showPairingImporter) {
+            LeviorDocumentPicker(contentTypes: [.item]) { url in
+                showPairingImporter = false
                 viewModel.importPairingFile(from: url)
             }
+            .ignoresSafeArea()
         }
     }
 

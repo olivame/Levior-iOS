@@ -430,13 +430,12 @@ struct RoutePlannerSheet: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(LeviorPalette.pageBackground(isDark: isDark).ignoresSafeArea())
-        .fileImporter(
-            isPresented: $showGpxImporter,
-            allowedContentTypes: [UTType(filenameExtension: "gpx") ?? .xml, .xml, .data]
-        ) { result in
-            if case let .success(url) = result {
+        .sheet(isPresented: $showGpxImporter) {
+            LeviorDocumentPicker(contentTypes: [UTType(filenameExtension: "gpx") ?? .xml, .xml, .item]) { url in
+                showGpxImporter = false
                 viewModel.importGpxFile(from: url)
             }
+            .ignoresSafeArea()
         }
     }
 }

@@ -194,13 +194,9 @@ struct LibraryDrawerView: View {
             }
             Button("取消", role: .cancel) { editingRoute = nil }
         }
-        .fileImporter(
-            isPresented: $showJsonImporter,
-            allowedContentTypes: [.json, .plainText]
-        ) { result in
-            if case let .success(url) = result {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        .sheet(isPresented: $showJsonImporter) {
+            LeviorDocumentPicker(contentTypes: [.json, .plainText, .item]) { url in
+                showJsonImporter = false
                 if let raw = try? String(contentsOf: url, encoding: .utf8),
                    let imported = LeviorStore.shared.decodePlacesBackup(raw) {
                     viewModel.importSavedPlacesDeduplicated(imported)
@@ -208,6 +204,7 @@ struct LibraryDrawerView: View {
                     viewModel.showToast("收藏 JSON 格式无效")
                 }
             }
+            .ignoresSafeArea()
         }
     }
 

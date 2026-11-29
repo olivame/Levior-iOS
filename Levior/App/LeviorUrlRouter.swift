@@ -7,9 +7,16 @@ import UIKit
 @MainActor
 enum LeviorUrlRouter {
     static func handle(_ url: URL, viewModel: MapViewModel) {
-        if url.pathExtension.lowercased() == "gpx" {
+        let ext = url.pathExtension.lowercased()
+        if ext == "gpx" {
             viewModel.importGpxFile(from: url)
             viewModel.showRouteSheet = true
+            return
+        }
+        if ext == "mobiledevicepairing" || ext == "plist" {
+            viewModel.importPairingFile(from: url)
+            viewModel.updateConfig { $0.backendMode = .ideviceTunnel }
+            viewModel.showSettingsSheet = true
             return
         }
         guard url.scheme?.lowercased() == "levior" else { return }
@@ -150,6 +157,18 @@ enum LeviorUrlRouter {
             resetOverlays()
             viewModel.updateConfig { $0.backendMode = .ideviceTunnel }
             viewModel.showSettingsSheet = true
+        case "import_local_pairing":
+            resetOverlays()
+            viewModel.updateConfig { $0.backendMode = .ideviceTunnel }
+            if let first = LeviorStore.shared.discoverLocalPairingFiles().first {
+                viewModel.importPairingFile(from: first)
+            }
+            viewModel.showSettingsSheet = true
+        case "test_tunnel":
+            resetOverlays()
+            viewModel.updateConfig { $0.backendMode = .ideviceTunnel }
+            viewModel.showSettingsSheet = true
+            viewModel.testTunnelConnection()
         case "start_sim":
             resetOverlays()
             if viewModel.sessionState.runningSnapshot == nil {

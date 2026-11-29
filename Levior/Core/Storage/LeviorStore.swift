@@ -111,6 +111,18 @@ final class LeviorStore {
         return fm.fileExists(atPath: candidate.path) ? candidate : nil
     }
 
+    /// Scans the app's visible Documents folder ("我的 iPhone → 悬锚") for dropped `.mobiledevicepairing` / `.plist` files.
+    func discoverLocalPairingFiles() -> [URL] {
+        guard let doc = fm.urls(for: .documentDirectory, in: .userDomainMask).first,
+              let entries = try? fm.contentsOfDirectory(at: doc, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+            return []
+        }
+        return entries.filter { u in
+            let ext = u.pathExtension.lowercased()
+            return ext == "mobiledevicepairing" || ext == "plist"
+        }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
     func inspectPairingFile() -> PairingFileInfo? {
         guard let fileURL = pairingFileURL,
               let data = try? Data(contentsOf: fileURL) else { return nil }
