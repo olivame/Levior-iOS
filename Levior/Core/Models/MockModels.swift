@@ -118,6 +118,37 @@ struct MockConfig: Codable, Equatable {
     var lastAnchorLon: Double = GeoPoint.defaultBeijing.longitude
     var lastAnchorName: String = "北京市中心"
     var pairingFileName: String = ""
+    var tunnelHost: String = "10.7.0.1"
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = MockConfig()
+        backendMode = try c.decodeIfPresent(InjectionBackendMode.self, forKey: .backendMode) ?? d.backendMode
+        altitudeMeters = try c.decodeIfPresent(Double.self, forKey: .altitudeMeters) ?? d.altitudeMeters
+        autoAltitudeEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoAltitudeEnabled) ?? d.autoAltitudeEnabled
+        accuracyMeters = try c.decodeIfPresent(Double.self, forKey: .accuracyMeters) ?? d.accuracyMeters
+        updateIntervalMs = try c.decodeIfPresent(Int.self, forKey: .updateIntervalMs) ?? d.updateIntervalMs
+        driftEnabled = try c.decodeIfPresent(Bool.self, forKey: .driftEnabled) ?? d.driftEnabled
+        driftRadiusMeters = try c.decodeIfPresent(Double.self, forKey: .driftRadiusMeters) ?? d.driftRadiusMeters
+        silentKeepAliveEnabled = try c.decodeIfPresent(Bool.self, forKey: .silentKeepAliveEnabled) ?? d.silentKeepAliveEnabled
+        glassEffectEnabled = try c.decodeIfPresent(Bool.self, forKey: .glassEffectEnabled) ?? d.glassEffectEnabled
+        clipboardAutoDetectEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardAutoDetectEnabled) ?? d.clipboardAutoDetectEnabled
+        displaySystem = try c.decodeIfPresent(CoordinateSystem.self, forKey: .displaySystem) ?? d.displaySystem
+        mapStylePreset = try c.decodeIfPresent(MapStylePreset.self, forKey: .mapStylePreset) ?? d.mapStylePreset
+        amapWebKey = try c.decodeIfPresent(String.self, forKey: .amapWebKey) ?? d.amapWebKey
+        tiandituToken = try c.decodeIfPresent(String.self, forKey: .tiandituToken) ?? d.tiandituToken
+        walkSpeedMps = try c.decodeIfPresent(Double.self, forKey: .walkSpeedMps) ?? d.walkSpeedMps
+        runSpeedMps = try c.decodeIfPresent(Double.self, forKey: .runSpeedMps) ?? d.runSpeedMps
+        cycleSpeedMps = try c.decodeIfPresent(Double.self, forKey: .cycleSpeedMps) ?? d.cycleSpeedMps
+        driveSpeedMps = try c.decodeIfPresent(Double.self, forKey: .driveSpeedMps) ?? d.driveSpeedMps
+        lastAnchorLat = try c.decodeIfPresent(Double.self, forKey: .lastAnchorLat) ?? d.lastAnchorLat
+        lastAnchorLon = try c.decodeIfPresent(Double.self, forKey: .lastAnchorLon) ?? d.lastAnchorLon
+        lastAnchorName = try c.decodeIfPresent(String.self, forKey: .lastAnchorName) ?? d.lastAnchorName
+        pairingFileName = try c.decodeIfPresent(String.self, forKey: .pairingFileName) ?? d.pairingFileName
+        tunnelHost = try c.decodeIfPresent(String.self, forKey: .tunnelHost) ?? d.tunnelHost
+    }
 
     func speed(for mode: MotionMode) -> Double {
         switch mode {

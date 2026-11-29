@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct SettingsSheetView: View {
@@ -9,6 +10,7 @@ struct SettingsSheetView: View {
 
     @State private var amapInput: String = ""
     @State private var tdtInput: String = ""
+    @State private var tunnelHostInput: String = "10.7.0.1"
     @State private var showPairingImporter: Bool = false
 
     private var isDark: Bool {
@@ -89,19 +91,19 @@ struct SettingsSheetView: View {
 
                                 Rectangle().fill(hairline).frame(height: 1)
 
-                                // Android PermissionCheckRow style
-                                HStack(alignment: .center, spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(viewModel.config.backendMode == .directCLSimulation ? "系统私有定位权限" : "隧道配对状态")
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundStyle(primaryInk)
-                                        Text(viewModel.backendStatusSummary)
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(secondaryInk)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    Spacer(minLength: 6)
-                                    if viewModel.config.backendMode == .directCLSimulation {
+                                if viewModel.config.backendMode == .directCLSimulation {
+                                    // Mode A status row (Android PermissionCheckRow style)
+                                    HStack(alignment: .center, spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("系统私有定位权限")
+                                                .font(.system(size: 14, weight: .medium))
+                                                .foregroundStyle(primaryInk)
+                                            Text(viewModel.backendStatusSummary)
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(secondaryInk)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        Spacer(minLength: 6)
                                         if viewModel.isDirectEntitlementReady {
                                             HStack(spacing: 4) {
                                                 Image(systemName: "checkmark.circle.fill")
@@ -119,22 +121,198 @@ struct SettingsSheetView: View {
                                                 .padding(.vertical, 4)
                                                 .background(Capsule().fill(LeviorPalette.amber.opacity(0.14)))
                                         }
-                                    } else {
-                                        Button {
-                                            showPairingImporter = true
-                                        } label: {
-                                            Text(viewModel.config.pairingFileName.isEmpty ? "导入配对" : "更换配对")
-                                                .font(.system(size: 12, weight: .semibold))
-                                                .foregroundStyle(accent)
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 6)
-                                                .background(
-                                                    Capsule()
-                                                        .fill(accentSoft)
-                                                        .overlay(Capsule().strokeBorder(accent.opacity(0.32), lineWidth: 1))
-                                                )
+                                    }
+                                } else {
+                                    // Mode B: 3-Step Non-Jailbreak Setup & Live Tunnel Diagnostics (jkcoxson/idevice)
+                                    VStack(alignment: .leading, spacing: 12) {
+                                        // Step 1: Pairing File
+                                        HStack(alignment: .center, spacing: 10) {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text("1. 配对文件 (.mobiledevicepairing)")
+                                                    .font(.system(size: 13.5, weight: .semibold))
+                                                    .foregroundStyle(primaryInk)
+                                                if let info = viewModel.pairingFileInfo {
+                                                    if info.isValid {
+                                                        Text("\(viewModel.config.pairingFileName.isEmpty ? "已导入配对文件" : viewModel.config.pairingFileName)\(info.shortUdid.isEmpty ? "" : " · \(info.shortUdid)")")
+                                                            .font(.system(size: 11.5, design: .monospaced))
+                                                            .foregroundStyle(accent)
+                                                            .lineLimit(1)
+                                                    } else {
+                                                        Text("缺少字段：\(info.missingKeys.joined(separator: ", "))")
+                                                            .font(.system(size: 11.5))
+                                                            .foregroundStyle(LeviorPalette.stopContainer(isDark: isDark))
+                                                    }
+                                                } else {
+                                                    Text("电脑端用 idevice_pair / SideStore / JitterbugPair 生成后导入")
+                                                        .font(.system(size: 11.5))
+                                                        .foregroundStyle(secondaryInk)
+                                                }
+                                            }
+                                            Spacer(minLength: 4)
+                                            if viewModel.pairingFileInfo != nil {
+                                                Button {
+                                                    viewModel.removePairingFile()
+                                                } label: {
+                                                    Image(systemName: "trash")
+                                                        .font(.system(size: 12.5))
+                                                        .foregroundStyle(secondaryInk)
+                                                        .frame(width: 28, height: 28)
+                                                }
+                                                .buttonStyle(LeviorTapButtonStyle())
+                                            }
+                                            Button {
+                                                showPairingImporter = true
+                                            } label: {
+                                                Text(viewModel.pairingFileInfo == nil ? "导入文件" : "更换")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundStyle(accent)
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 6)
+                                                    .background(
+                                                        Capsule()
+                                                            .fill(accentSoft)
+                                                            .overlay(Capsule().strokeBorder(accent.opacity(0.32), lineWidth: 1))
+                                                    )
+                                            }
+                                            .buttonStyle(LeviorTapButtonStyle())
                                         }
-                                        .buttonStyle(LeviorTapButtonStyle())
+
+                                        Rectangle().fill(hairline).frame(height: 1)
+
+                                        // Step 2: Loopback VPN & Developer Mode
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            Text("2. 开启本机回环 VPN 与开发者模式")
+                                                .font(.system(size: 13.5, weight: .semibold))
+                                                .foregroundStyle(primaryInk)
+                                            Text("开启 LocalDevVPN（或 StosVPN），并在系统「设置 → 隐私与安全性」打开开发者模式。")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(secondaryInk)
+                                                .fixedSize(horizontal: false, vertical: true)
+
+                                            HStack(spacing: 8) {
+                                                Text("隧道 IP")
+                                                    .font(.system(size: 12.5, weight: .medium))
+                                                    .foregroundStyle(secondaryInk)
+                                                TextField("10.7.0.1", text: $tunnelHostInput)
+                                                    .font(.system(size: 13, design: .monospaced))
+                                                    .keyboardType(.numbersAndPunctuation)
+                                                    .textInputAutocapitalization(.never)
+                                                    .autocorrectionDisabled()
+                                                    .onChange(of: tunnelHostInput) { val in
+                                                        let clean = val.trimmingCharacters(in: .whitespacesAndNewlines)
+                                                        if !clean.isEmpty {
+                                                            viewModel.updateConfig { $0.tunnelHost = clean }
+                                                        }
+                                                    }
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 7)
+                                                    .background(
+                                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                            .fill(LeviorPalette.pageBackground(isDark: isDark))
+                                                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(hairline, lineWidth: 1))
+                                                    )
+                                            }
+
+                                            HStack(spacing: 8) {
+                                                Button {
+                                                    if let appURL = URL(string: "localdevvpn://"),
+                                                       UIApplication.shared.canOpenURL(appURL) {
+                                                        openURL(appURL)
+                                                    } else if let storeURL = URL(string: "https://apps.apple.com/app/localdevvpn/id6755608044") {
+                                                        openURL(storeURL)
+                                                    }
+                                                } label: {
+                                                    Label("LocalDevVPN", systemImage: "network.badge.shield.half.filled")
+                                                        .font(.system(size: 12, weight: .semibold))
+                                                        .foregroundStyle(accent)
+                                                        .frame(maxWidth: .infinity)
+                                                        .padding(.vertical, 8)
+                                                        .background(
+                                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                                .fill(accentSoft)
+                                                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(accent.opacity(0.32), lineWidth: 1))
+                                                        )
+                                                }
+                                                .buttonStyle(LeviorTapButtonStyle())
+
+                                                Button {
+                                                    if let appURL = URL(string: "stosvpn://"),
+                                                       UIApplication.shared.canOpenURL(appURL) {
+                                                        openURL(appURL)
+                                                    } else if let repoURL = URL(string: "https://apps.apple.com/search?term=StosVPN") {
+                                                        openURL(repoURL)
+                                                    }
+                                                } label: {
+                                                    Label("StosVPN", systemImage: "arrow.up.right.square")
+                                                        .font(.system(size: 12, weight: .semibold))
+                                                        .foregroundStyle(primaryInk)
+                                                        .frame(maxWidth: .infinity)
+                                                        .padding(.vertical, 8)
+                                                        .background(
+                                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                                .fill(LeviorPalette.pageBackground(isDark: isDark))
+                                                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(hairline, lineWidth: 1))
+                                                        )
+                                                }
+                                                .buttonStyle(LeviorTapButtonStyle())
+                                            }
+                                        }
+
+                                        Rectangle().fill(hairline).frame(height: 1)
+
+                                        // Step 3: Live Tunnel Handshake Test
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            Button {
+                                                viewModel.testTunnelConnection()
+                                            } label: {
+                                                HStack(spacing: 6) {
+                                                    if viewModel.isTestingTunnel {
+                                                        ProgressView()
+                                                            .scaleEffect(0.75)
+                                                            .tint(LeviorPalette.ctaContent(isDark: isDark))
+                                                    } else {
+                                                        Image(systemName: "bolt.horizontal.circle.fill")
+                                                            .font(.system(size: 14))
+                                                    }
+                                                    Text(viewModel.isTestingTunnel ? "正在握手测试..." : "3. 测试本地隧道握手")
+                                                        .font(.system(size: 13.5, weight: .semibold))
+                                                }
+                                                .foregroundStyle(LeviorPalette.ctaContent(isDark: isDark))
+                                                .frame(maxWidth: .infinity)
+                                                .frame(height: 40)
+                                                .background(Capsule().fill(LeviorPalette.ctaContainer(isDark: isDark)))
+                                            }
+                                            .disabled(viewModel.isTestingTunnel)
+                                            .buttonStyle(LeviorTapButtonStyle())
+
+                                            if let diag = viewModel.tunnelDiagnostic {
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    HStack(spacing: 6) {
+                                                        Image(systemName: diag.connected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                                            .foregroundStyle(diag.connected ? accent : LeviorPalette.amber)
+                                                        Text(diag.message)
+                                                            .font(.system(size: 12, weight: .semibold))
+                                                            .foregroundStyle(primaryInk)
+                                                    }
+                                                    if !diag.hint.isEmpty {
+                                                        Text(diag.hint)
+                                                            .font(.system(size: 11.5))
+                                                            .foregroundStyle(secondaryInk)
+                                                            .fixedSize(horizontal: false, vertical: true)
+                                                    }
+                                                }
+                                                .padding(10)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                        .fill(diag.connected ? accentSoft : LeviorPalette.pageBackground(isDark: isDark))
+                                                        .overlay(
+                                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                                .strokeBorder(diag.connected ? accent.opacity(0.32) : hairline, lineWidth: 1)
+                                                        )
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -471,6 +649,7 @@ struct SettingsSheetView: View {
         .onAppear {
             amapInput = viewModel.config.amapWebKey
             tdtInput = viewModel.config.tiandituToken
+            tunnelHostInput = viewModel.config.tunnelHost
         }
         .fileImporter(
             isPresented: $showPairingImporter,

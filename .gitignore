@@ -1,15 +1,9 @@
-# Xcode / macOS
 build/
-DerivedData/
-*.xcodeproj/project.xcworkspace/
-*.xcodeproj/xcuserdata/
-xcuserdata/
-*.ipa
-*.dSYM.zip
-*.dSYM
-Payload/
 dist/
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
 .DS_Store
-Thumbs.db
-*.swp
-*.tmp
+Vendor/IDevice.xcframework/
+stage_sideload/
+stage_troll/

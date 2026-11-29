@@ -11,10 +11,11 @@ settings:
     SWIFT_VERSION: "5.10"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     TARGETED_DEVICE_FAMILY: "1,2"
-    MARKETING_VERSION: "0.1.10"
-    CURRENT_PROJECT_VERSION: "11"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "12"
     CLANG_ENABLE_MODULES: YES
     ENABLE_BITCODE: NO
+    DEAD_CODE_STRIPPING: YES
 
 targets:
   Levior:
@@ -34,8 +35,13 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         SUPPORTS_MACCATALYST: NO
     dependencies:
+      - framework: Vendor/IDevice.xcframework
+        embed: false
       - sdk: CoreLocation.framework
       - sdk: MapKit.framework
       - sdk: AVFoundation.framework
       - sdk: UIKit.framework
       - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: CoreFoundation.framework
+      - sdk: Network.framework

@@ -212,6 +212,7 @@ struct MainMapScreen: View {
                                     altitudeMeters: viewModel.currentDisplayAltitude,
                                     isFavorited: viewModel.isCurrentAnchorFavorited,
                                     running: viewModel.sessionState.runningSnapshot,
+                                    isConnecting: viewModel.isConnectingTunnel,
                                     isDarkBackdrop: isDarkBackdrop,
                                     compact: isCompactSE,
                                     onBookmark: { viewModel.toggleFavoriteCurrentAnchor() },
@@ -278,7 +279,7 @@ struct MainMapScreen: View {
                                             .foregroundStyle(LeviorPalette.primaryInk(isDark: isDarkBackdrop))
                                     }
 
-                                if viewModel.config.backendMode == .directCLSimulation && !viewModel.isDirectEntitlementReady {
+                                if !viewModel.isActiveBackendReady {
                                     Circle()
                                         .fill(LeviorPalette.amber)
                                         .frame(width: 8, height: 8)
@@ -656,6 +657,7 @@ private struct ActiveAnchorCardContent: View {
     let altitudeMeters: Double
     let isFavorited: Bool
     let running: MockSessionState.RunningSnapshot?
+    let isConnecting: Bool
     let isDarkBackdrop: Bool
     let compact: Bool
     let onBookmark: () -> Void
@@ -713,9 +715,15 @@ private struct ActiveAnchorCardContent: View {
             HStack(spacing: 8) {
                 Button(action: onStartOrStop) {
                     HStack(spacing: 6) {
-                        Image(systemName: running != nil ? "stop.fill" : "play.fill")
-                            .font(.system(size: 13, weight: .bold))
-                        Text(running != nil ? "停止模拟" : "开始模拟")
+                        if isConnecting {
+                            ProgressView()
+                                .scaleEffect(0.8)
+                                .tint(LeviorPalette.ctaContent(isDark: isDarkBackdrop))
+                        } else {
+                            Image(systemName: running != nil ? "stop.fill" : "play.fill")
+                                .font(.system(size: 13, weight: .bold))
+                        }
+                        Text(isConnecting ? "正在连接本地隧道..." : (running != nil ? "停止模拟" : "开始模拟"))
                             .font(.system(size: 14.5, weight: .semibold))
                     }
                     .foregroundStyle(running != nil ? Color.white : LeviorPalette.ctaContent(isDark: isDarkBackdrop))
@@ -729,6 +737,7 @@ private struct ActiveAnchorCardContent: View {
                         )
                     )
                 }
+                .disabled(isConnecting)
                 .buttonStyle(LeviorTapButtonStyle())
 
                 if let running {

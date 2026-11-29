@@ -1,5 +1,18 @@
 import Foundation
 
+struct PairingFileInfo: Equatable {
+    let isValid: Bool
+    let udid: String
+    let hostId: String
+    let missingKeys: [String]
+    let fileSizeBytes: Int
+
+    var shortUdid: String {
+        guard udid.count > 12 else { return udid }
+        return "\(udid.prefix(8))...\(udid.suffix(4))"
+    }
+}
+
 /// Persistent JSON store supporting both standard iOS sandbox containers and unsandboxed TrollStore / Jailbreak containers.
 final class LeviorStore {
     static let shared = LeviorStore()
@@ -34,11 +47,15 @@ final class LeviorStore {
     }
 
     func loadConfig() -> MockConfig {
+        let hasDirectEntitlement = CLSimulationBridge.shared.hasSimulationEntitlement
         var defaultCfg = MockConfig()
-        defaultCfg.backendMode = CLSimulationBridge.shared.hasSimulationEntitlement
-            ? .directCLSimulation
-            : .ideviceTunnel
-        return load("config.json", defaultValue: defaultCfg)
+        defaultCfg.backendMode = hasDirectEntitlement ? .directCLSimulation : .ideviceTunnel
+        var loaded = load("config.json", defaultValue: defaultCfg)
+        // Non-jailbroken / clean Sideload IPA guard: auto-switch to Mode B if Mode A entitlement is absent
+        if !hasDirectEntitlement && loaded.backendMode == .directCLSimulation {
+            loaded.backendMode = .ideviceTunnel
+        }
+        return loaded
     }
 
     func saveConfig(_ config: MockConfig) {
@@ -77,16 +94,47 @@ final class LeviorStore {
         save(queries, to: "recent_searches.json")
     }
 
-    /// Saves imported lockdown / LocalDevVPN pairing file data for Step 2 Mode B (`idevice`).
+    /// Saves imported lockdown / LocalDevVPN pairing file data for Mode B (`idevice`).
     func savePairingFileData(_ data: Data, originalName: String) throws -> URL {
         let dest = url(for: "mobiledevice_pairing.plist")
         try data.write(to: dest, options: .atomic)
         return dest
     }
 
+    func deletePairingFile() {
+        let candidate = url(for: "mobiledevice_pairing.plist")
+        try? fm.removeItem(at: candidate)
+    }
+
     var pairingFileURL: URL? {
         let candidate = url(for: "mobiledevice_pairing.plist")
         return fm.fileExists(atPath: candidate.path) ? candidate : nil
+    }
+
+    func inspectPairingFile() -> PairingFileInfo? {
+        guard let fileURL = pairingFileURL,
+              let data = try? Data(contentsOf: fileURL) else { return nil }
+        guard let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+              let dict = obj as? [String: Any] else {
+            return PairingFileInfo(
+                isValid: false,
+                udid: "",
+                hostId: "",
+                missingKeys: ["非有效 Plist / .mobiledevicepairing 格式"],
+                fileSizeBytes: data.count
+            )
+        }
+        let required = ["DeviceCertificate", "HostCertificate", "HostPrivateKey", "RootCertificate", "HostID"]
+        let missing = required.filter { dict[$0] == nil }
+        let udid = (dict["UDID"] as? String) ?? (dict["UniqueDeviceID"] as? String) ?? ""
+        let hostId = (dict["HostID"] as? String) ?? ""
+        return PairingFileInfo(
+            isValid: missing.isEmpty,
+            udid: udid,
+            hostId: hostId,
+            missingKeys: missing,
+            fileSizeBytes: data.count
+        )
     }
 
     func encodePlacesBackup(_ places: [SavedPlace]) -> String {

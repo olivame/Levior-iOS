@@ -64,7 +64,11 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
     @Published var savedRoutes: [SavedRoute] = []
     @Published var historyEntries: [HistoryEntry] = []
 
-    // Settings / Update Status
+    // Settings / Tunnel Diagnostics / Update Status
+    @Published var isConnectingTunnel: Bool = false
+    @Published var isTestingTunnel: Bool = false
+    @Published var tunnelDiagnostic: TunnelDiagnosticResult?
+    @Published var pairingFileInfo: PairingFileInfo?
     @Published var isValidatingKey: Bool = false
     @Published var keyValidationMessage: String?
     @Published var isCheckingUpdate: Bool = false
@@ -98,6 +102,7 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
         self.savedRoutes = LeviorStore.shared.loadSavedRoutes()
         self.historyEntries = LeviorStore.shared.loadHistory()
         self.recentSearches = LeviorStore.shared.loadRecentSearches()
+        self.pairingFileInfo = LeviorStore.shared.inspectPairingFile()
 
         super.init()
 
@@ -109,6 +114,9 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
 
         engine.$routePlayback
             .assign(to: &$routePlayback)
+
+        engine.$isConnectingTunnel
+            .assign(to: &$isConnectingTunnel)
 
         engine.$joystickVisible
             .assign(to: &$joystickVisible)
@@ -130,6 +138,10 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
 
     var isDirectEntitlementReady: Bool {
         engine.isDirectModeEntitlementReady
+    }
+
+    var isActiveBackendReady: Bool {
+        engine.isActiveBackendReady
     }
 
     // MARK: - Map Gestures & Camera
@@ -415,6 +427,30 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
             engine.stopSimulation()
             return
         }
+        guard !isConnectingTunnel else { return }
+
+        if config.backendMode == .ideviceTunnel {
+            if pairingFileInfo?.isValid != true {
+                showToast("免越狱模式需先导入配对文件并开启 LocalDevVPN")
+                showSettingsSheet = true
+                return
+            }
+            let anchor = selectedPoint
+            let name = selectedName
+            let addr = selectedAddress
+            Task {
+                let res = await engine.startPointSimulationAsync(anchor: anchor, name: name)
+                switch res {
+                case .success:
+                    recordHistory(name: name, address: addr, point: anchor)
+                    showToast("已通过免越狱隧道锁定定位：\(name)")
+                case let .failure(err):
+                    showToast(err.localizedDescription)
+                }
+            }
+            return
+        }
+
         let res = engine.startPointSimulation(anchor: selectedPoint, name: selectedName)
         switch res {
         case .success:
@@ -624,6 +660,38 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
             showToast("请先规划路线或导入 GPX 轨迹")
             return
         }
+        if config.backendMode == .ideviceTunnel {
+            if pairingFileInfo?.isValid != true {
+                showRouteSheet = false
+                showSettingsSheet = true
+                showToast("免越狱模式需先导入配对文件并开启 LocalDevVPN")
+                return
+            }
+            let profileMode = routeProfile.defaultMotionMode
+            let loop = routeLoopMode
+            Task {
+                let res = await engine.startRouteSimulationAsync(
+                    route: route,
+                    mode: profileMode,
+                    loopMode: loop,
+                    speedMultiplier: 1.0
+                )
+                switch res {
+                case .success:
+                    showRouteSheet = false
+                    if let first = route.waypoints.first {
+                        selectedPoint = first
+                        selectedName = route.name
+                        flyCamera(to: first, zoom: 15.0)
+                    }
+                    showToast("开始免越狱路线巡航：\(route.name)")
+                case let .failure(err):
+                    showToast(err.localizedDescription)
+                }
+            }
+            return
+        }
+
         let res = engine.startRouteSimulation(
             route: route,
             mode: routeProfile.defaultMotionMode,
@@ -887,10 +955,36 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
         }
         do {
             _ = try store.savePairingFileData(data, originalName: url.lastPathComponent)
+            pairingFileInfo = store.inspectPairingFile()
+            tunnelDiagnostic = nil
             updateConfig { $0.pairingFileName = url.lastPathComponent }
-            showToast("已保存配对文件：\(url.lastPathComponent)")
+            if pairingFileInfo?.isValid == true {
+                showToast("配对文件校验通过：\(url.lastPathComponent)")
+            } else {
+                showToast("配对文件已导入但缺少必需证书字段，请检查文件")
+            }
         } catch {
             showToast("保存配对文件失败：\(error.localizedDescription)")
+        }
+    }
+
+    func removePairingFile() {
+        store.deletePairingFile()
+        pairingFileInfo = nil
+        tunnelDiagnostic = nil
+        updateConfig { $0.pairingFileName = "" }
+        showToast("已清除配对文件")
+    }
+
+    func testTunnelConnection() {
+        guard !isTestingTunnel else { return }
+        isTestingTunnel = true
+        tunnelDiagnostic = nil
+        Task {
+            let res = await engine.testTunnelConnection()
+            isTestingTunnel = false
+            tunnelDiagnostic = res
+            showToast(res.connected ? "本地隧道已打通（\(res.latencyMs) ms）" : "隧道测试未通过，请查看下方排错指引")
         }
     }
 

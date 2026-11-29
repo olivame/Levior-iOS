@@ -20,6 +20,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Cache IDevice.xcframework (v0.1.68)
+        id: cache-idevice
+        uses: actions/cache@v4
+        with:
+          path: Vendor/IDevice.xcframework
+          key: idevice-xcframework-v0.1.68-ios
+
+      - name: Download IDevice.xcframework (jkcoxson/idevice v0.1.68)
+        if: steps.cache-idevice.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p Vendor /tmp/idevice_dl
+          curl -fsSL -o /tmp/idevice_dl/idevice.zip \
+            "https://github.com/jkcoxson/idevice/releases/download/v0.1.68/idevice-xcframework-v0.1.68.zip"
+          unzip -q /tmp/idevice_dl/idevice.zip -d /tmp/idevice_dl/extracted
+          mv /tmp/idevice_dl/extracted/swift/IDevice.xcframework Vendor/IDevice.xcframework
+          rm -rf /tmp/idevice_dl
+          ls -lh Vendor/IDevice.xcframework/ios-arm64/libidevice_ffi.a
+
       - name: Install XcodeGen and ldid
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
@@ -44,7 +62,11 @@ jobs:
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            DEAD_CODE_STRIPPING=YES \
+            DEPLOYMENT_POSTPROCESSING=YES \
+            STRIP_INSTALLED_PRODUCT=YES \
+            STRIP_STYLE=non-global
 
       - name: Package Dual IPAs (Sideload clean + TrollStore entitled)
         run: |
@@ -54,12 +76,14 @@ jobs:
           rm -rf dist stage_sideload stage_troll
           mkdir -p dist stage_sideload/Payload stage_troll/Payload
 
-          # 1. Standard Sideload IPA (zero private entitlements — compatible with SideStore / AltStore / Sideloadly / Feather / 爱思自签)
+          # 1. Standard Sideload IPA (zero private entitlements — ready for SideStore / AltStore / Sideloadly / 爱思自签 & Mode B LocalDevVPN)
           cp -R "$APP_SRC" stage_sideload/Payload/
           ldid -S stage_sideload/Payload/Levior.app/Levior
+          echo "=== Verified Sideload embedded entitlements (must be empty) ==="
+          ldid -e stage_sideload/Payload/Levior.app/Levior || true
           (cd stage_sideload && zip -qry "../dist/Levior-iOS-v${VERSION}-Sideload.ipa" Payload)
 
-          # 2. TrollStore / Jailbreak IPA (with com.apple.locationd.simulation + platform-application)
+          # 2. TrollStore / Jailbreak IPA (with com.apple.locationd.simulation + platform-application for Mode A + Mode B)
           cp -R "$APP_SRC" stage_troll/Payload/
           ldid -SConfig/Levior.entitlements stage_troll/Payload/Levior.app/Levior
           echo "=== Verified TrollStore embedded entitlements ==="

@@ -146,6 +146,10 @@ enum LeviorUrlRouter {
         case "settings":
             resetOverlays()
             viewModel.showSettingsSheet = true
+        case "settings_mode_b":
+            resetOverlays()
+            viewModel.updateConfig { $0.backendMode = .ideviceTunnel }
+            viewModel.showSettingsSheet = true
         case "start_sim":
             resetOverlays()
             if viewModel.sessionState.runningSnapshot == nil {

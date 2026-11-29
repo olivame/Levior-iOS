@@ -7,6 +7,7 @@ final class LocationSimulationEngine: ObservableObject {
 
     @Published private(set) var sessionState: MockSessionState = .idle
     @Published private(set) var routePlayback: RoutePlaybackState?
+    @Published private(set) var isConnectingTunnel: Bool = false
     @Published var joystickVisible: Bool = false
     @Published var joystickMotionMode: MotionMode = .walk
 
@@ -21,15 +22,22 @@ final class LocationSimulationEngine: ObservableObject {
     private var lastStationaryDriftDate: Date = .distantPast
 
     var currentBackendStatusSummary: String {
-        injector(for: config.backendMode).statusSummary
+        tunnelInjector.tunnelHost = config.tunnelHost
+        return injector(for: config.backendMode).statusSummary
     }
 
     var isDirectModeEntitlementReady: Bool {
         directInjector.isAvailable
     }
 
+    var isActiveBackendReady: Bool {
+        tunnelInjector.tunnelHost = config.tunnelHost
+        return injector(for: config.backendMode).isAvailable
+    }
+
     func updateConfig(_ newConfig: MockConfig) {
         self.config = newConfig
+        tunnelInjector.tunnelHost = newConfig.tunnelHost
         if sessionState.runningSnapshot != nil {
             if newConfig.silentKeepAliveEnabled {
                 BackgroundKeepAliveManager.shared.startIfNeeded()
@@ -37,6 +45,11 @@ final class LocationSimulationEngine: ObservableObject {
                 BackgroundKeepAliveManager.shared.stop()
             }
         }
+    }
+
+    func testTunnelConnection() async -> TunnelDiagnosticResult {
+        tunnelInjector.tunnelHost = config.tunnelHost
+        return await tunnelInjector.testConnection()
     }
 
     func setJoystickVector(_ vector: JoystickVector) {
@@ -119,6 +132,113 @@ final class LocationSimulationEngine: ObservableObject {
         )
         do {
             try chosen.start(initialSample: initial)
+            activeInjector = chosen
+            joystickMotionMode = mode
+            if config.silentKeepAliveEnabled {
+                BackgroundKeepAliveManager.shared.startIfNeeded()
+            }
+            routePlayback = RoutePlaybackState(
+                route: route,
+                distanceTraveledMeters: 0,
+                speedMultiplier: speedMultiplier,
+                loopMode: loopMode,
+                isReversing: false,
+                isFinished: false
+            )
+            sessionState = .running(
+                .init(
+                    anchorPoint: first,
+                    currentPoint: first,
+                    anchorName: route.name,
+                    bearingDegrees: firstSample.bearingDegrees,
+                    speedMps: config.speed(for: mode) * speedMultiplier,
+                    altitudeMeters: startAlt,
+                    motionMode: mode,
+                    isPaused: false,
+                    startedAt: Date(),
+                    backendMode: chosen.mode
+                )
+            )
+            startTickLoop()
+            return .success(())
+        } catch {
+            sessionState = .error(error.localizedDescription)
+            return .failure(error)
+        }
+    }
+
+    func startPointSimulationAsync(anchor: GeoPoint, name: String) async -> Result<Void, Error> {
+        stopTickLoopOnly()
+        routePlayback = nil
+
+        let wgs = anchor.toWgs84()
+        tunnelInjector.tunnelHost = config.tunnelHost
+        let chosen = injector(for: config.backendMode)
+        let sample = SimulatedLocationSample(
+            point: wgs,
+            altitudeMeters: config.altitudeMeters,
+            horizontalAccuracy: config.accuracyMeters,
+            courseDegrees: -1,
+            speedMps: 0,
+            timestamp: Date()
+        )
+        isConnectingTunnel = (chosen.mode == .ideviceTunnel)
+        defer { isConnectingTunnel = false }
+        do {
+            try await chosen.startAsync(initialSample: sample)
+            activeInjector = chosen
+            if config.silentKeepAliveEnabled {
+                BackgroundKeepAliveManager.shared.startIfNeeded()
+            }
+            sessionState = .running(
+                .init(
+                    anchorPoint: wgs,
+                    currentPoint: wgs,
+                    anchorName: name,
+                    bearingDegrees: 0,
+                    speedMps: 0,
+                    altitudeMeters: config.altitudeMeters,
+                    motionMode: joystickMotionMode,
+                    isPaused: false,
+                    startedAt: Date(),
+                    backendMode: chosen.mode
+                )
+            )
+            startTickLoop()
+            return .success(())
+        } catch {
+            sessionState = .error(error.localizedDescription)
+            return .failure(error)
+        }
+    }
+
+    func startRouteSimulationAsync(
+        route: SimulatedRoute,
+        mode: MotionMode,
+        loopMode: RouteLoopMode,
+        speedMultiplier: Double = 1.0
+    ) async -> Result<Void, Error> {
+        guard route.isPlayable, let first = route.waypoints.first?.toWgs84() else {
+            return .failure(LocationInjectorError.bridgeFailure("路线航点不足 2 个"))
+        }
+        stopTickLoopOnly()
+        let firstSample = RouteInterpolator.sample(route: route, distanceMeters: 0, reversing: false)
+        let startAlt = firstSample.elevationMeters ?? config.altitudeMeters
+        tunnelInjector.tunnelHost = config.tunnelHost
+        let chosen = injector(for: config.backendMode)
+
+        let initial = SimulatedLocationSample(
+            point: first,
+            altitudeMeters: startAlt,
+            horizontalAccuracy: config.accuracyMeters,
+            courseDegrees: firstSample.bearingDegrees,
+            speedMps: config.speed(for: mode) * speedMultiplier,
+            timestamp: Date()
+        )
+        isConnectingTunnel = (chosen.mode == .ideviceTunnel)
+        defer { isConnectingTunnel = false }
+        do {
+            try await chosen.startAsync(initialSample: initial)
             activeInjector = chosen
             joystickMotionMode = mode
             if config.silentKeepAliveEnabled {

@@ -69,6 +69,15 @@
 	<string>用于在未开启模拟定位时居中显示您的真实参考位置。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>用于在后台路线巡航期间保持定位状态同步。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>悬锚需要通过本地回环隧道（10.7.0.1）连接 LocalDevVPN / StosVPN，以便在免越狱设备上安全注入模拟定位。</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>localdevvpn</string>
+		<string>stosvpn</string>
+		<string>sidestore</string>
+		<string>altstore</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
