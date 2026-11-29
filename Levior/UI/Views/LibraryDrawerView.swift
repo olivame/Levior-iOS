@@ -22,20 +22,22 @@ struct LibraryDrawerView: View {
             VStack(spacing: 0) {
                 // Header
                 HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(LeviorPalette.accent)
-                            .frame(width: 32, height: 32)
-                        Image(systemName: "scope")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("悬锚 · Levior")
+                    LeviorBrandEmblem(size: 30, isDark: isDarkBackdrop)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("悬锚")
                             .font(.system(size: 15, weight: .bold))
-                        Text(viewModel.sessionState.runningSnapshot != nil ? "定位模拟运行中" : "iOS 定位与轨迹工作台")
+                        HStack(spacing: 5) {
+                            LeviorStatusDot(
+                                active: viewModel.sessionState.runningSnapshot != nil,
+                                paused: viewModel.sessionState.runningSnapshot?.isPaused == true
+                            )
+                            Text(
+                                viewModel.sessionState.runningSnapshot == nil ? "待命中" :
+                                (viewModel.sessionState.runningSnapshot?.isPaused == true ? "已暂停" : "运行中")
+                            )
                             .font(.system(size: 11))
-                            .foregroundStyle(viewModel.sessionState.runningSnapshot != nil ? LeviorPalette.emerald : .secondary)
+                            .foregroundStyle(viewModel.sessionState.runningSnapshot != nil ? LeviorPalette.accent : .secondary)
+                        }
                     }
                     Spacer()
                     Button {
@@ -46,9 +48,10 @@ struct LibraryDrawerView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 34, height: 34)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LeviorTapButtonStyle())
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
@@ -102,7 +105,7 @@ struct LibraryDrawerView: View {
                     .padding(.vertical, 13)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LeviorTapButtonStyle())
             }
         }
         .padding(.vertical, 6)
@@ -260,7 +263,7 @@ struct LibraryDrawerView: View {
                             .frame(width: 26, height: 26)
                             .background(Circle().fill(LeviorPalette.accent))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LeviorTapButtonStyle())
 
                     Menu {
                         Button(saved.pinned ? "取消置顶" : "置顶") {

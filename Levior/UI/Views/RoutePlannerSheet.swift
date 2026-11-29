@@ -60,7 +60,7 @@ struct RoutePlannerSheet: View {
                                             Image(systemName: "xmark.circle.fill")
                                                 .foregroundStyle(.secondary)
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(LeviorTapButtonStyle())
                                     }
                                 }
                                 .padding(.horizontal, 8)
@@ -87,7 +87,7 @@ struct RoutePlannerSheet: View {
                                 .frame(width: 34, height: 34)
                         }
                         .disabled(!canReverse)
-                        .buttonStyle(.plain)
+                        .buttonStyle(LeviorTapButtonStyle())
                     }
                     .padding(10)
                     .background(
@@ -106,7 +106,7 @@ struct RoutePlannerSheet: View {
                                 .padding(.vertical, 8)
                                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.12)))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LeviorTapButtonStyle())
 
                         Button {
                             viewModel.startMultiPointDrawMode()
@@ -118,7 +118,7 @@ struct RoutePlannerSheet: View {
                                 .padding(.vertical, 8)
                                 .background(RoundedRectangle(cornerRadius: 10).fill(LeviorPalette.accentSoft))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LeviorTapButtonStyle())
                     }
 
                     // 3. Inline Search for Active Stop
@@ -151,7 +151,7 @@ struct RoutePlannerSheet: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
                                     .background(Capsule().fill(LeviorPalette.accentSoft))
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(LeviorTapButtonStyle())
 
                                     Button("当前落点") {
                                         viewModel.applyRouteStop(at: activeIdx, point: viewModel.selectedPoint, name: viewModel.selectedName)
@@ -160,7 +160,7 @@ struct RoutePlannerSheet: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
                                     .background(Capsule().fill(Color(.systemBackground)))
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(LeviorTapButtonStyle())
 
                                     ForEach(viewModel.savedPlaces.prefix(6)) { fav in
                                         Button(fav.name) {
@@ -170,7 +170,7 @@ struct RoutePlannerSheet: View {
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
                                         .background(Capsule().fill(Color(.systemBackground)))
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(LeviorTapButtonStyle())
                                     }
                                 }
                             }
@@ -199,7 +199,7 @@ struct RoutePlannerSheet: View {
                                     .padding(8)
                                     .background(RoundedRectangle(cornerRadius: 8).fill(Color(.systemBackground)))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(LeviorTapButtonStyle())
                             }
                         }
                         .padding(10)
@@ -226,7 +226,7 @@ struct RoutePlannerSheet: View {
                                             .fill(active ? LeviorPalette.accentSoft : Color.secondary.opacity(0.10))
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(LeviorTapButtonStyle())
                         }
                     }
 
@@ -246,7 +246,7 @@ struct RoutePlannerSheet: View {
                                             .fill(active ? LeviorPalette.accentSoft : Color.secondary.opacity(0.10))
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(LeviorTapButtonStyle())
                         }
                     }
 
@@ -285,7 +285,7 @@ struct RoutePlannerSheet: View {
                             )
                     }
                     .disabled(activeRoute == nil || viewModel.isPlanningRoute)
-                    .buttonStyle(.plain)
+                    .buttonStyle(LeviorTapButtonStyle())
 
                     Divider()
 

@@ -64,11 +64,13 @@ struct MainMapScreen: View {
                     }
                 )
                 .ignoresSafeArea()
+                .zIndex(0)
 
                 // 2. Precision Center Crosshair Reticle
                 if viewModel.isCrosshairPickMode || viewModel.isMultiPointDrawMode {
                     CrosshairReticleView()
                         .allowsHitTesting(false)
+                        .zIndex(1)
                 }
 
                 // 3. Bottom Stack: Tool Rail + Route Playback / Crosshair / Multi-Draw + Anchor Card
@@ -224,15 +226,16 @@ struct MainMapScreen: View {
                 }
                 .padding(.horizontal, outerPad)
                 .padding(.bottom, isCompactSE ? 8 : 10)
+                .zIndex(2)
 
-                // 4. Top Search Capsule + Clipboard Banner + Dropdown (Highest Z-Order)
+                // 4. Top Search Capsule + Clipboard Banner + Dropdown
                 VStack(spacing: 8) {
                     LeviorGlassCard(
                         glassEnabled: viewModel.config.glassEffectEnabled,
                         isDarkBackdrop: isDarkBackdrop,
                         cornerRadius: 24
                     ) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             Button {
                                 searchFocused = false
                                 viewModel.isSearchPanelOpen = false
@@ -242,17 +245,19 @@ struct MainMapScreen: View {
                             } label: {
                                 ZStack(alignment: .topTrailing) {
                                     Image(systemName: "line.3.horizontal")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .frame(width: 34, height: isCompactSE ? 34 : 38)
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(Color.primary)
+                                        .frame(width: 44, height: isCompactSE ? 38 : 42)
+                                        .contentShape(Rectangle())
                                     if viewModel.config.backendMode == .directCLSimulation && !viewModel.isDirectEntitlementReady {
                                         Circle()
                                             .fill(LeviorPalette.amber)
                                             .frame(width: 7, height: 7)
-                                            .offset(x: -4, y: 5)
+                                            .offset(x: -7, y: 7)
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(LeviorTapButtonStyle())
 
                             TextField("搜索地点、粘贴经纬度或分享链接", text: Binding(
                                 get: { viewModel.searchQuery },
@@ -286,7 +291,7 @@ struct MainMapScreen: View {
                                         .foregroundStyle(.secondary)
                                         .frame(width: 30, height: 30)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(LeviorTapButtonStyle())
                             } else {
                                 Image(systemName: "magnifyingglass")
                                     .font(.system(size: 14, weight: .medium))
@@ -294,8 +299,9 @@ struct MainMapScreen: View {
                                     .padding(.trailing, 8)
                             }
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, isCompactSE ? 3 : 4)
+                        .padding(.leading, 4)
+                        .padding(.trailing, 8)
+                        .padding(.vertical, isCompactSE ? 2 : 3)
                     }
 
                     if let clipPlace = viewModel.clipboardDetectedPlace, !viewModel.isSearchPanelOpen {
@@ -379,8 +385,64 @@ struct MainMapScreen: View {
                 }
                 .padding(.horizontal, outerPad)
                 .padding(.top, isCompactSE ? 4 : 6)
+                .zIndex(3)
 
-                // 5. Toast Pill
+                // 4b. Leading-Edge Swipe-to-Open Gesture Strip
+                if !viewModel.isDrawerOpen && !viewModel.isSearchPanelOpen {
+                    HStack(spacing: 0) {
+                        Color.clear
+                            .frame(width: 18)
+                            .frame(maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 15)
+                                    .onEnded { val in
+                                        if val.translation.width > 30 && abs(val.translation.height) < 90 {
+                                            searchFocused = false
+                                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                                viewModel.isDrawerOpen = true
+                                            }
+                                        }
+                                    }
+                            )
+                        Spacer(minLength: 0)
+                    }
+                    .zIndex(4)
+                }
+
+                // 5. Slide-Out Left Glass Library Drawer
+                if viewModel.isDrawerOpen {
+                    Color.black.opacity(0.24)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                                viewModel.isDrawerOpen = false
+                            }
+                        }
+                        .zIndex(20)
+
+                    HStack(spacing: 0) {
+                        LibraryDrawerView(viewModel: viewModel)
+                            .frame(width: min(310, geo.size.width * 0.76))
+                            .frame(maxHeight: .infinity)
+                            .gesture(
+                                DragGesture(minimumDistance: 20)
+                                    .onEnded { val in
+                                        if val.translation.width < -35 {
+                                            withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                                                viewModel.isDrawerOpen = false
+                                            }
+                                        }
+                                    }
+                            )
+                        Spacer(minLength: 0)
+                    }
+                    .transition(.move(edge: .leading))
+                    .zIndex(21)
+                }
+
+                // 6. Toast Pill
                 if let toast = viewModel.toastMessage {
                     VStack {
                         Text(toast)
@@ -394,24 +456,7 @@ struct MainMapScreen: View {
                     }
                     .allowsHitTesting(false)
                     .transition(.opacity)
-                }
-
-                // 6. Slide-Out Left Glass Library Drawer
-                if viewModel.isDrawerOpen {
-                    Color.black.opacity(0.22)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
-                                viewModel.isDrawerOpen = false
-                            }
-                        }
-
-                    HStack(spacing: 0) {
-                        LibraryDrawerView(viewModel: viewModel)
-                            .frame(width: min(310, geo.size.width * 0.76))
-                        Spacer(minLength: 0)
-                    }
-                    .transition(.move(edge: .leading))
+                    .zIndex(30)
                 }
             }
             .environment(\.colorScheme, isDarkBackdrop && viewModel.config.glassEffectEnabled ? .dark : .light)
@@ -524,7 +569,7 @@ private struct FloatingToolsRail: View {
                 .frame(width: buttonSize, height: buttonSize)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LeviorTapButtonStyle())
     }
 }
 
@@ -554,7 +599,7 @@ private struct LayerQuickPickerBar: View {
                                     .fill(active ? LeviorPalette.accent : Color.secondary.opacity(0.14))
                             )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LeviorTapButtonStyle())
                 }
             }
             .padding(5)
@@ -599,7 +644,7 @@ private struct ActiveAnchorCardContent: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 32, height: 32)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LeviorTapButtonStyle())
             }
 
             HStack(spacing: 8) {
@@ -617,7 +662,7 @@ private struct ActiveAnchorCardContent: View {
                         Capsule().fill(running != nil ? LeviorPalette.destructive : LeviorPalette.accent)
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LeviorTapButtonStyle())
 
                 if let running {
                     Button(action: onTogglePause) {
@@ -626,7 +671,7 @@ private struct ActiveAnchorCardContent: View {
                             .frame(width: compact ? 38 : 42, height: compact ? 38 : 42)
                             .background(Circle().fill(Color.secondary.opacity(0.18)))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LeviorTapButtonStyle())
                 }
             }
         }
@@ -682,7 +727,7 @@ private struct SearchPreviewCardContent: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LeviorTapButtonStyle())
             }
 
             HStack(spacing: 8) {
@@ -697,7 +742,7 @@ private struct SearchPreviewCardContent: View {
                     .frame(height: compact ? 36 : 40)
                     .background(Capsule().fill(Color.secondary.opacity(0.16)))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LeviorTapButtonStyle())
 
                 Button(action: onRoute) {
                     HStack(spacing: 3) {
@@ -711,7 +756,7 @@ private struct SearchPreviewCardContent: View {
                     .frame(height: compact ? 36 : 40)
                     .background(Capsule().fill(LeviorPalette.accentSoft))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LeviorTapButtonStyle())
 
                 Button(action: onConfirm) {
                     HStack(spacing: 4) {
@@ -725,7 +770,7 @@ private struct SearchPreviewCardContent: View {
                     .frame(height: compact ? 36 : 40)
                     .background(Capsule().fill(LeviorPalette.accent))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LeviorTapButtonStyle())
             }
         }
         .padding(.horizontal, compact ? 12 : 15)
@@ -758,7 +803,7 @@ private struct CrosshairConfirmBannerView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(Capsule().fill(Color.secondary.opacity(0.16)))
-                    .buttonStyle(.plain)
+                    .buttonStyle(LeviorTapButtonStyle())
 
                 Button(action: onConfirm) {
                     HStack(spacing: 3) {
@@ -772,7 +817,7 @@ private struct CrosshairConfirmBannerView: View {
                     .padding(.vertical, 6)
                     .background(Capsule().fill(LeviorPalette.accent))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LeviorTapButtonStyle())
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -807,7 +852,7 @@ private struct MultiStopDrawBannerView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(Capsule().fill(Color.secondary.opacity(0.16)))
-                        .buttonStyle(.plain)
+                        .buttonStyle(LeviorTapButtonStyle())
 
                     Button("撤销", action: onUndo)
                         .font(.system(size: 12, weight: .medium))
@@ -816,7 +861,7 @@ private struct MultiStopDrawBannerView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(Capsule().fill(Color.secondary.opacity(0.16)))
-                        .buttonStyle(.plain)
+                        .buttonStyle(LeviorTapButtonStyle())
 
                     Button(action: onAddPoint) {
                         HStack(spacing: 3) {
@@ -830,7 +875,7 @@ private struct MultiStopDrawBannerView: View {
                         .padding(.vertical, 6)
                         .background(Capsule().fill(LeviorPalette.accentSoft))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LeviorTapButtonStyle())
 
                     Button(action: onFinish) {
                         HStack(spacing: 3) {
@@ -845,7 +890,7 @@ private struct MultiStopDrawBannerView: View {
                         .background(Capsule().fill(pointCount >= 2 ? LeviorPalette.accent : Color.gray.opacity(0.4)))
                     }
                     .disabled(pointCount < 2)
-                    .buttonStyle(.plain)
+                    .buttonStyle(LeviorTapButtonStyle())
                 }
             }
             .padding(.horizontal, 12)
@@ -885,14 +930,14 @@ private struct RoutePlaybackStripView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Capsule().fill(LeviorPalette.accentSoft))
-                        .buttonStyle(.plain)
+                        .buttonStyle(LeviorTapButtonStyle())
 
                     Button(playback.loopMode.label, action: onCycleLoop)
                         .font(.system(size: 11, weight: .medium))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Capsule().fill(Color.secondary.opacity(0.16)))
-                        .buttonStyle(.plain)
+                        .buttonStyle(LeviorTapButtonStyle())
 
                     Button(action: onStop) {
                         Image(systemName: "xmark")
@@ -900,7 +945,7 @@ private struct RoutePlaybackStripView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 22, height: 22)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LeviorTapButtonStyle())
                 }
 
                 HStack(spacing: 8) {
@@ -950,7 +995,7 @@ private struct FloatingMiniJoystickView: View {
                         .foregroundStyle(LeviorPalette.accent)
                         .frame(width: 42, height: 42)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LeviorTapButtonStyle())
             }
         } else {
             LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 20) {
@@ -962,7 +1007,7 @@ private struct FloatingMiniJoystickView: View {
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(LeviorPalette.accentSoft))
-                            .buttonStyle(.plain)
+                            .buttonStyle(LeviorTapButtonStyle())
 
                         Button {
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
@@ -973,14 +1018,14 @@ private struct FloatingMiniJoystickView: View {
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LeviorTapButtonStyle())
 
                         Button(action: onClose) {
                             Image(systemName: "xmark")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LeviorTapButtonStyle())
                     }
 
                     ZStack {
@@ -1051,7 +1096,7 @@ private struct SearchDropdownPanel: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(Capsule().fill(Color.secondary.opacity(0.14)))
-                                .buttonStyle(.plain)
+                                .buttonStyle(LeviorTapButtonStyle())
                             }
                         }
                         .padding(.horizontal, 12)
@@ -1090,7 +1135,7 @@ private struct SearchDropdownPanel: View {
                                 .padding(.vertical, 8)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(LeviorTapButtonStyle())
                         }
                     }
                 } else if !results.isEmpty {
@@ -1132,7 +1177,7 @@ private struct SearchDropdownPanel: View {
                             .padding(.vertical, 9)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LeviorTapButtonStyle())
                         Divider().padding(.leading, 36)
                     }
                 } else {
@@ -1158,7 +1203,7 @@ private struct SearchDropdownPanel: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LeviorTapButtonStyle())
                 }
             }
         }
