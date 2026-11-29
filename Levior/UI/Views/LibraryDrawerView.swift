@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 struct LibraryDrawerView: View {
     @ObservedObject var viewModel: MapViewModel
     @State private var showJsonImporter = false
+    @State private var selectedPlaceGroup: String?
+    @State private var selectedRouteGroup: String?
     @State private var editingPlace: SavedPlace?
     @State private var editingRoute: SavedRoute?
     @State private var editName: String = ""
@@ -11,6 +13,24 @@ struct LibraryDrawerView: View {
 
     private var isDarkBackdrop: Bool {
         viewModel.config.mapStylePreset.isDarkBackdrop
+    }
+
+    private var placeGroups: [String] {
+        Array(Set(viewModel.savedPlaces.map { $0.groupName.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+    }
+
+    private var filteredPlaces: [SavedPlace] {
+        guard let g = selectedPlaceGroup, placeGroups.contains(g) else { return viewModel.savedPlaces }
+        return viewModel.savedPlaces.filter { $0.groupName.trimmingCharacters(in: .whitespacesAndNewlines) == g }
+    }
+
+    private var routeGroups: [String] {
+        Array(Set(viewModel.savedRoutes.map { $0.groupName.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+    }
+
+    private var filteredRoutes: [SavedRoute] {
+        guard let g = selectedRouteGroup, routeGroups.contains(g) else { return viewModel.savedRoutes }
+        return viewModel.savedRoutes.filter { $0.groupName.trimmingCharacters(in: .whitespacesAndNewlines) == g }
     }
 
     var body: some View {
@@ -147,13 +167,46 @@ struct LibraryDrawerView: View {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 if let raw = try? String(contentsOf: url, encoding: .utf8),
                    let imported = LeviorStore.shared.decodePlacesBackup(raw) {
-                    viewModel.savedPlaces.append(contentsOf: imported)
-                    LeviorStore.shared.saveSavedPlaces(viewModel.savedPlaces)
-                    viewModel.showToast("已导入 \(imported.count) 条收藏")
+                    viewModel.importSavedPlacesDeduplicated(imported)
+                } else {
+                    viewModel.showToast("收藏 JSON 格式无效")
                 }
             }
         }
     }
+
+    // MARK: - Group Filter Strip
+
+    @ViewBuilder
+    private func groupFilterBar(groups: [String], selected: Binding<String?>) -> some View {
+        if !groups.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    groupChip(title: "全部", active: selected.wrappedValue == nil) {
+                        selected.wrappedValue = nil
+                    }
+                    ForEach(groups, id: \.self) { g in
+                        groupChip(title: g, active: selected.wrappedValue == g) {
+                            selected.wrappedValue = (selected.wrappedValue == g) ? nil : g
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func groupChip(title: String, active: Bool, onTap: @escaping () -> Void) -> some View {
+        Button(title, action: onTap)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(active ? .white : .primary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(active ? LeviorPalette.accent : Color.secondary.opacity(0.14)))
+            .buttonStyle(LeviorTapButtonStyle())
+    }
+
+    // MARK: - Favorites Tab
 
     @ViewBuilder
     private var favoritesSection: some View {
@@ -165,39 +218,62 @@ struct LibraryDrawerView: View {
                     .font(.system(size: 11.5, weight: .medium))
             }
             Spacer()
-            let jsonBackup = LeviorStore.shared.encodePlacesBackup(viewModel.savedPlaces)
-            ShareLink(item: jsonBackup) {
-                Label("导出 JSON", systemImage: "square.and.arrow.up")
-                    .font(.system(size: 11.5, weight: .medium))
+            if let fileURL = viewModel.exportFavoritesTempFile() {
+                ShareLink(item: fileURL) {
+                    Label("导出 JSON", systemImage: "square.and.arrow.up")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
             }
         }
         .foregroundStyle(LeviorPalette.accent)
         .padding(.vertical, 4)
 
-        if viewModel.savedPlaces.isEmpty {
+        groupFilterBar(groups: placeGroups, selected: $selectedPlaceGroup)
+
+        if filteredPlaces.isEmpty {
             Text("暂无收藏点位，点击主界面书签图标即可添加")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 24)
         } else {
-            ForEach(viewModel.savedPlaces) { place in
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            if place.pinned {
-                                Image(systemName: "pin.fill")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(LeviorPalette.accent)
-                            }
-                            Text(place.name)
-                                .font(.system(size: 13.5, weight: .medium))
-                                .lineLimit(1)
+            ForEach(filteredPlaces) { place in
+                HStack(spacing: 6) {
+                    // Left tappable content area (isolated from right Menu so tapping Menu never teleports/closes drawer!)
+                    Button {
+                        viewModel.moveToAnchor(place.point, name: place.name, address: place.address)
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
+                            viewModel.isDrawerOpen = false
                         }
-                        Text(place.point.toSystem(viewModel.config.displaySystem).formatTabular(4))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                if place.pinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(LeviorPalette.accent)
+                                }
+                                Text(place.name)
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if !place.groupName.isEmpty {
+                                    Text(place.groupName)
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(LeviorPalette.accent)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(RoundedRectangle(cornerRadius: 4).fill(LeviorPalette.accentSoft))
+                                }
+                            }
+                            Text(place.point.toSystem(viewModel.config.displaySystem).formatTabular(4))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    Spacer()
+                    .buttonStyle(LeviorTapButtonStyle())
+
                     Menu {
                         Button(place.pinned ? "取消置顶" : "置顶") {
                             viewModel.togglePlacePin(place)
@@ -209,50 +285,74 @@ struct LibraryDrawerView: View {
                         }
                         Button("删除", role: .destructive) {
                             viewModel.deletePlace(place)
+                            if let sel = selectedPlaceGroup, !placeGroups.contains(sel) {
+                                selectedPlaceGroup = nil
+                            }
                         }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .frame(width: 26, height: 26)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 34, height: 34)
+                            .contentShape(Rectangle())
                     }
                 }
-                .padding(10)
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
+                .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.10)))
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    viewModel.moveToAnchor(place.point, name: place.name, address: place.address)
-                    viewModel.isDrawerOpen = false
-                }
             }
         }
     }
 
+    // MARK: - Saved Routes Tab
+
     @ViewBuilder
     private var routesSection: some View {
-        if viewModel.savedRoutes.isEmpty {
+        groupFilterBar(groups: routeGroups, selected: $selectedRouteGroup)
+
+        if filteredRoutes.isEmpty {
             Text("暂无收藏路线，规划路线或导入 GPX 后点「收藏路线」即可保存")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 24)
         } else {
-            ForEach(viewModel.savedRoutes) { saved in
+            ForEach(filteredRoutes) { saved in
                 let km = saved.route.totalDistanceMeters / 1000.0
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            if saved.pinned {
-                                Image(systemName: "pin.fill")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(LeviorPalette.accent)
+                HStack(spacing: 6) {
+                    Button {
+                        viewModel.isDrawerOpen = false
+                        viewModel.pickSavedRoute(saved)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                if saved.pinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(LeviorPalette.accent)
+                                }
+                                Text(saved.name)
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if !saved.groupName.isEmpty {
+                                    Text(saved.groupName)
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(LeviorPalette.accent)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(RoundedRectangle(cornerRadius: 4).fill(LeviorPalette.accentSoft))
+                                }
                             }
-                            Text(saved.name)
-                                .font(.system(size: 13.5, weight: .medium))
-                                .lineLimit(1)
+                            Text("\(String(format: "%.2f", km)) km · \(saved.route.waypoints.count) 点")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
                         }
-                        Text("\(String(format: "%.2f", km)) km · \(saved.route.waypoints.count) 点")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    Spacer()
+                    .buttonStyle(LeviorTapButtonStyle())
+
                     Button {
                         viewModel.isDrawerOpen = false
                         viewModel.startSavedRouteDirectly(saved)
@@ -260,8 +360,9 @@ struct LibraryDrawerView: View {
                         Image(systemName: "play.fill")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 26, height: 26)
+                            .frame(width: 28, height: 28)
                             .background(Circle().fill(LeviorPalette.accent))
+                            .contentShape(Circle())
                     }
                     .buttonStyle(LeviorTapButtonStyle())
 
@@ -274,24 +375,34 @@ struct LibraryDrawerView: View {
                             editGroup = saved.groupName
                             editingRoute = saved
                         }
+                        if let gpxURL = viewModel.exportGpxTempFile(for: saved.route) {
+                            ShareLink(item: gpxURL) {
+                                Label("导出 GPX", systemImage: "square.and.arrow.up")
+                            }
+                        }
                         Button("删除", role: .destructive) {
                             viewModel.deleteSavedRoute(saved)
+                            if let sel = selectedRouteGroup, !routeGroups.contains(sel) {
+                                selectedRouteGroup = nil
+                            }
                         }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .frame(width: 24, height: 26)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 30, height: 34)
+                            .contentShape(Rectangle())
                     }
                 }
-                .padding(10)
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
+                .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.10)))
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    viewModel.isDrawerOpen = false
-                    viewModel.pickSavedRoute(saved)
-                }
             }
         }
     }
+
+    // MARK: - History Tab
 
     @ViewBuilder
     private var historySection: some View {
@@ -313,24 +424,42 @@ struct LibraryDrawerView: View {
                 .padding(.vertical, 24)
         } else {
             ForEach(viewModel.historyEntries) { entry in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.name)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .lineLimit(1)
-                        Text(entry.point.toSystem(viewModel.config.displaySystem).formatTabular(4))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Button {
+                        viewModel.moveToAnchor(entry.point, name: entry.name, address: entry.address)
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
+                            viewModel.isDrawerOpen = false
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.name)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(entry.point.toSystem(viewModel.config.displaySystem).formatTabular(4))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    Spacer()
+                    .buttonStyle(LeviorTapButtonStyle())
+
+                    Button {
+                        viewModel.deleteHistoryEntry(entry)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(LeviorTapButtonStyle())
                 }
-                .padding(10)
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
+                .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.10)))
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    viewModel.moveToAnchor(entry.point, name: entry.name, address: entry.address)
-                    viewModel.isDrawerOpen = false
-                }
             }
         }
     }

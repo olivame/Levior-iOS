@@ -209,9 +209,10 @@ struct MainMapScreen: View {
                                 address: viewModel.selectedAddress,
                                 point: activePoint.toSystem(viewModel.config.displaySystem),
                                 altitudeMeters: viewModel.currentDisplayAltitude,
+                                isFavorited: viewModel.isCurrentAnchorFavorited,
                                 running: viewModel.sessionState.runningSnapshot,
                                 compact: isCompactSE,
-                                onBookmark: { viewModel.saveCurrentAnchorToFavorites() },
+                                onBookmark: { viewModel.toggleFavoriteCurrentAnchor() },
                                 onStartOrStop: { viewModel.startOrStopSimulation() },
                                 onTogglePause: { viewModel.togglePause() }
                             )
@@ -599,6 +600,7 @@ private struct ActiveAnchorCardContent: View {
     let address: String
     let point: GeoPoint
     let altitudeMeters: Double
+    let isFavorited: Bool
     let running: MockSessionState.RunningSnapshot?
     let compact: Bool
     let onBookmark: () -> Void
@@ -626,10 +628,11 @@ private struct ActiveAnchorCardContent: View {
                 }
                 Spacer(minLength: 4)
                 Button(action: onBookmark) {
-                    Image(systemName: "bookmark")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 32)
+                    Image(systemName: isFavorited ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(isFavorited ? LeviorPalette.accent : Color.secondary)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(LeviorTapButtonStyle())
             }
@@ -1072,15 +1075,22 @@ private struct SearchDropdownPanel: View {
     let onPickResult: (GeocodedPlace) -> Void
     let onOpenSettings: () -> Void
 
+    private var needsScroll: Bool {
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return recentSearches.count > 4
+        }
+        return results.count > 4
+    }
+
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            panelContent
+        if needsScroll {
             ScrollView {
                 panelContent
             }
-            .frame(height: maxHeight)
+            .frame(maxHeight: maxHeight)
+        } else {
+            panelContent
         }
-        .frame(maxHeight: maxHeight)
     }
 
     private var panelContent: some View {

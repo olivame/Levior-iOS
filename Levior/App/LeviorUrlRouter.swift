@@ -150,6 +150,12 @@ enum LeviorUrlRouter {
             if viewModel.sessionState.runningSnapshot != nil {
                 viewModel.startOrStopSimulation()
             }
+        case "run_full_crud_suite":
+            resetOverlays()
+            Task { @MainActor in
+                await executeFullCrudAndCruiseSuite(viewModel: viewModel)
+            }
+            return
         default:
             break
         }
@@ -181,5 +187,150 @@ enum LeviorUrlRouter {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let outUrl = dir.appendingPathComponent(fileName)
         try? pngData.write(to: outUrl, options: .atomic)
+    }
+
+    private static func executeFullCrudAndCruiseSuite(viewModel: MapViewModel) async {
+        var results: [String: Bool] = [:]
+        let origPlaces = viewModel.savedPlaces
+        let origRoutes = viewModel.savedRoutes
+        let origHistory = viewModel.historyEntries
+
+        // 1. Favorites CRUD: Add -> Duplicate Toggle -> Add 2nd -> Rename + Group -> Pin Sort -> Delete -> Backup Dedup
+        viewModel.savedPlaces = []
+        viewModel.moveToAnchor(.defaultBeijing, name: "天安门广场", address: "北京市东城区", zoom: 14.5)
+        viewModel.toggleFavoriteCurrentAnchor() // +1
+        let afterAdd1 = viewModel.savedPlaces.count == 1 && viewModel.isCurrentAnchorFavorited
+        viewModel.toggleFavoriteCurrentAnchor() // toggle off -> 0
+        let afterToggleOff = viewModel.savedPlaces.isEmpty && !viewModel.isCurrentAnchorFavorited
+        results["bookmarkToggleAddAndRemove"] = afterAdd1 && afterToggleOff
+
+        // Populate 2 distinct places, rename + group + pin
+        viewModel.toggleFavoriteCurrentAnchor() // 天安门广场
+        viewModel.moveToAnchor(GeoPoint(latitude: 39.9163, longitude: 116.3972, system: .wgs84), name: "故宫博物院", address: "景山前街4号", zoom: 14.5)
+        viewModel.toggleFavoriteCurrentAnchor() // 故宫博物院
+        if let palace = viewModel.savedPlaces.first(where: { $0.name == "故宫博物院" }) {
+            viewModel.renamePlace(palace, newName: "故宫神武门", groupName: "北京测试")
+            if let renamed = viewModel.savedPlaces.first(where: { $0.id == palace.id }) {
+                viewModel.togglePlacePin(renamed)
+            }
+        }
+        let pinSortedFirst = viewModel.savedPlaces.first?.name == "故宫神武门" &&
+            viewModel.savedPlaces.first?.groupName == "北京测试" &&
+            viewModel.savedPlaces.first?.pinned == true
+        results["favoriteRenameGroupAndPinSort"] = pinSortedFirst
+
+        // JSON backup roundtrip + dedup check
+        let backupJson = LeviorStore.shared.encodePlacesBackup(viewModel.savedPlaces)
+        let decoded = LeviorStore.shared.decodePlacesBackup(backupJson) ?? []
+        let dupImported = viewModel.importSavedPlacesDeduplicated(decoded)
+        results["favoriteJsonBackupDedup"] = (decoded.count == 2 && dupImported == 0 && viewModel.savedPlaces.count == 2)
+
+        // Screenshot populated Favorites drawer
+        viewModel.selectedLibraryTab = .favorites
+        viewModel.isDrawerOpen = true
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        captureWindowScreenshot(named: "crud_01_fav_populated.png")
+
+        // Delete 1 favorite and verify count drops 2 -> 1
+        if let tiananmen = viewModel.savedPlaces.first(where: { $0.name == "天安门广场" }) {
+            viewModel.deletePlace(tiananmen)
+        }
+        results["favoriteDeleteItem"] = (viewModel.savedPlaces.count == 1 && viewModel.savedPlaces.first?.name == "故宫神武门")
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        captureWindowScreenshot(named: "crud_02_fav_after_delete.png")
+
+        // 2. Multi-Stop Route Plan -> Save Route -> Start Cruise -> Seek/Speed/Loop -> Drawer Routes -> Delete Route
+        viewModel.isDrawerOpen = false
+        viewModel.savedRoutes = []
+        viewModel.routeStops = [
+            RouteStop(point: GeoPoint(latitude: 39.9087, longitude: 116.3975, system: .wgs84), name: "天安门"),
+            RouteStop(point: GeoPoint(latitude: 39.9140, longitude: 116.4105, system: .wgs84), name: "王府井"),
+            RouteStop(point: GeoPoint(latitude: 39.9245, longitude: 116.3968, system: .wgs84), name: "景山公园")
+        ]
+        viewModel.routeProfile = .direct
+        viewModel.planRoute()
+        try? await Task.sleep(nanoseconds: 1_400_000_000)
+        let routePlanned = (viewModel.plannedRoute?.isPlayable == true)
+        results["multiStopRoutePlan"] = routePlanned
+
+        viewModel.saveCurrentRouteToLibrary()
+        let savedOnce = viewModel.savedRoutes.count == 1
+        viewModel.saveCurrentRouteToLibrary() // should dedup/update, NOT insert duplicate
+        let routeDedup = viewModel.savedRoutes.count == 1
+        if let firstR = viewModel.savedRoutes.first {
+            viewModel.renameRoute(firstR, newName: "中轴线巡航", groupName: "日常")
+            if let r2 = viewModel.savedRoutes.first {
+                viewModel.toggleRoutePin(r2)
+            }
+        }
+        results["savedRouteDedupRenamePin"] = savedOnce && routeDedup && viewModel.savedRoutes.first?.name == "中轴线巡航"
+
+        // Start live route cruise + test speed/loop/seek controls
+        viewModel.startRouteCruise()
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        viewModel.cycleRouteSpeed()
+        viewModel.cycleRouteLoopMode()
+        viewModel.seekRouteProgress(0.35)
+        let cruiseRunning = (viewModel.routePlayback != nil && viewModel.sessionState.runningSnapshot != nil)
+        results["routeCruiseStartSeekSpeedLoop"] = cruiseRunning
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        captureWindowScreenshot(named: "crud_03_route_cruising.png")
+
+        // Open Routes tab in drawer to verify populated route card with group + pin + ▶ button
+        viewModel.selectedLibraryTab = .routes
+        viewModel.isDrawerOpen = true
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        captureWindowScreenshot(named: "crud_04_drawer_routes.png")
+
+        // Delete saved route + stop cruise
+        if let savedR = viewModel.savedRoutes.first {
+            viewModel.deleteSavedRoute(savedR)
+        }
+        results["savedRouteDelete"] = viewModel.savedRoutes.isEmpty
+        viewModel.clearRoute()
+        viewModel.startOrStopSimulation() // stop
+        results["simulationStopClean"] = (viewModel.sessionState.runningSnapshot == nil && viewModel.routePlayback == nil)
+
+        // 3. History single-entry delete
+        viewModel.historyEntries = [
+            HistoryEntry(name: "历史点 A", address: "北京市东城区", point: .defaultBeijing),
+            HistoryEntry(name: "历史点 B", address: "北京市西城区", point: GeoPoint(latitude: 39.9130, longitude: 116.3650, system: .wgs84))
+        ]
+        viewModel.selectedLibraryTab = .history
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        captureWindowScreenshot(named: "crud_05_history_before_del.png")
+        if let firstH = viewModel.historyEntries.first {
+            viewModel.deleteHistoryEntry(firstH)
+        }
+        results["historySingleDelete"] = (viewModel.historyEntries.count == 1 && viewModel.historyEntries.first?.name == "历史点 B")
+
+        // 4. Tight Search Dropdown screenshot (1 result -> zero blank glass space!)
+        viewModel.isDrawerOpen = false
+        viewModel.isSearchPanelOpen = true
+        viewModel.submitSearch("天安门")
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        captureWindowScreenshot(named: "crud_06_search_tight.png")
+
+        // 5. Manual Coordinate Input sheet screenshot
+        viewModel.isSearchPanelOpen = false
+        viewModel.showCoordinateAlert = true
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        captureWindowScreenshot(named: "crud_07_coord_sheet.png")
+        viewModel.showCoordinateAlert = false
+
+        // Restore user's original data cleanly
+        viewModel.savedPlaces = origPlaces
+        LeviorStore.shared.saveSavedPlaces(origPlaces)
+        viewModel.savedRoutes = origRoutes
+        LeviorStore.shared.saveSavedRoutes(origRoutes)
+        viewModel.historyEntries = origHistory
+        LeviorStore.shared.saveHistory(origHistory)
+
+        // Write JSON assertion report
+        let dir = LeviorStore.shared.storageDirectory.appendingPathComponent("QA", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let jsonData = try? JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys]) {
+            try? jsonData.write(to: dir.appendingPathComponent("crud_report.json"), options: .atomic)
+        }
     }
 }

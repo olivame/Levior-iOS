@@ -664,11 +664,24 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
         return url
     }
 
+    var isCurrentAnchorFavorited: Bool {
+        savedPlaces.contains { CoordinateConverter.distanceMeters($0.point, selectedPoint) < 15.0 }
+    }
+
+    func toggleFavoriteCurrentAnchor() {
+        if let existing = savedPlaces.first(where: { CoordinateConverter.distanceMeters($0.point, selectedPoint) < 15.0 }) {
+            deletePlace(existing)
+            showToast("已取消收藏「\(existing.name)」")
+        } else {
+            let item = SavedPlace(name: selectedName, address: selectedAddress, point: selectedPoint.toWgs84())
+            savedPlaces.insert(item, at: 0)
+            sortAndPersistPlaces()
+            showToast("已收藏「\(selectedName)」")
+        }
+    }
+
     func saveCurrentAnchorToFavorites() {
-        let item = SavedPlace(name: selectedName, address: selectedAddress, point: selectedPoint.toWgs84())
-        savedPlaces.insert(item, at: 0)
-        sortAndPersistPlaces()
-        showToast("已收藏「\(selectedName)」")
+        toggleFavoriteCurrentAnchor()
     }
 
     func togglePlacePin(_ place: SavedPlace) {
@@ -679,18 +692,57 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
 
     func renamePlace(_ place: SavedPlace, newName: String, groupName: String) {
         guard let idx = savedPlaces.firstIndex(where: { $0.id == place.id }) else { return }
-        savedPlaces[idx].name = newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? place.name : newName
+        savedPlaces[idx].name = newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? place.name : newName.trimmingCharacters(in: .whitespacesAndNewlines)
         savedPlaces[idx].groupName = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
         sortAndPersistPlaces()
+        showToast("已更新「\(savedPlaces[idx].name)」")
     }
 
     func deletePlace(_ place: SavedPlace) {
         savedPlaces.removeAll { $0.id == place.id }
         store.saveSavedPlaces(savedPlaces)
+        showToast("已删除收藏「\(place.name)」")
+    }
+
+    @discardableResult
+    func importSavedPlacesDeduplicated(_ incoming: [SavedPlace]) -> Int {
+        var added = 0
+        for item in incoming {
+            let isDup = savedPlaces.contains {
+                CoordinateConverter.distanceMeters($0.point, item.point) < 10.0 && $0.name == item.name
+            }
+            if !isDup {
+                savedPlaces.append(item)
+                added += 1
+            }
+        }
+        if added > 0 {
+            sortAndPersistPlaces()
+            showToast("已导入 \(added) 条收藏（重复项已跳过）")
+        } else {
+            showToast("无新增收藏（重复项已自动跳过）")
+        }
+        return added
+    }
+
+    func exportFavoritesTempFile() -> URL? {
+        let json = store.encodePlacesBackup(savedPlaces)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("levior_favorites.json")
+        try? json.write(to: url, atomically: true, encoding: .utf8)
+        return url
     }
 
     func saveCurrentRouteToLibrary() {
         guard let route = plannedRoute ?? routePlayback?.route else { return }
+        if let existingIdx = savedRoutes.firstIndex(where: {
+            $0.name == route.name && abs($0.route.totalDistanceMeters - route.totalDistanceMeters) < 5.0
+        }) {
+            savedRoutes[existingIdx].route = route
+            savedRoutes[existingIdx].createdAt = Date()
+            sortAndPersistRoutes()
+            showToast("已更新收藏路线「\(route.name)」")
+            return
+        }
         let saved = SavedRoute(name: route.name, route: route)
         savedRoutes.insert(saved, at: 0)
         sortAndPersistRoutes()
@@ -724,20 +776,29 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
 
     func renameRoute(_ saved: SavedRoute, newName: String, groupName: String) {
         guard let idx = savedRoutes.firstIndex(where: { $0.id == saved.id }) else { return }
-        savedRoutes[idx].name = newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? saved.name : newName
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        savedRoutes[idx].name = trimmed.isEmpty ? saved.name : trimmed
         savedRoutes[idx].route.name = savedRoutes[idx].name
         savedRoutes[idx].groupName = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
         sortAndPersistRoutes()
+        showToast("已更新路线「\(savedRoutes[idx].name)」")
     }
 
     func deleteSavedRoute(_ saved: SavedRoute) {
         savedRoutes.removeAll { $0.id == saved.id }
         store.saveSavedRoutes(savedRoutes)
+        showToast("已删除路线「\(saved.name)」")
+    }
+
+    func deleteHistoryEntry(_ entry: HistoryEntry) {
+        historyEntries.removeAll { $0.id == entry.id }
+        store.saveHistory(historyEntries)
     }
 
     func clearHistory() {
         historyEntries = []
         store.saveHistory([])
+        showToast("已清空最近记录")
     }
 
     // MARK: - Settings, Pairing File & Update Check
