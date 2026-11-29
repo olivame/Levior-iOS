@@ -9,10 +9,7 @@ struct LeviorApp: App {
         WindowGroup {
             MainMapScreen(viewModel: viewModel)
                 .onOpenURL { url in
-                    if url.pathExtension.lowercased() == "gpx" {
-                        viewModel.importGpxFile(from: url)
-                        viewModel.showRouteSheet = true
-                    }
+                    LeviorUrlRouter.handle(url, viewModel: viewModel)
                 }
                 .onChange(of: scenePhase) { newPhase in
                     if newPhase == .active {

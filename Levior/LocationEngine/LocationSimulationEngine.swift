@@ -18,6 +18,7 @@ final class LocationSimulationEngine: ObservableObject {
     private var joystickVector: JoystickVector = .zero
     private var tickTask: Task<Void, Never>?
     private var lastTickDate: Date = Date()
+    private var lastStationaryDriftDate: Date = .distantPast
 
     var currentBackendStatusSummary: String {
         injector(for: config.backendMode).statusSummary
@@ -60,7 +61,7 @@ final class LocationSimulationEngine: ObservableObject {
             point: wgs,
             altitudeMeters: config.altitudeMeters,
             horizontalAccuracy: config.accuracyMeters,
-            courseDegrees: 0,
+            courseDegrees: -1,
             speedMps: 0,
             timestamp: Date()
         )
@@ -257,17 +258,7 @@ final class LocationSimulationEngine: ObservableObject {
               let injector = activeInjector else { return }
 
         if snap.isPaused {
-            // Re-push stationary current coordinate so locationd stays locked without drift
-            try? injector.push(
-                SimulatedLocationSample(
-                    point: snap.currentPoint,
-                    altitudeMeters: snap.altitudeMeters,
-                    horizontalAccuracy: config.accuracyMeters,
-                    courseDegrees: snap.bearingDegrees,
-                    speedMps: 0,
-                    timestamp: now
-                )
-            )
+            // locationRepeatBehavior = RepeatLastLocation already holds the last fix inside locationd cleanly.
             return
         }
 
@@ -360,11 +351,13 @@ final class LocationSimulationEngine: ObservableObject {
             return
         }
 
-        // Priority 3: Stationary Anchor Hold (+ optional subtle GPS micro-drift)
+        // Priority 3: Stationary Anchor Hold (+ gentle 2.5s GPS micro-drift; RepeatLastLocation holds steady in between)
+        guard config.driftEnabled else { return }
+        guard now.timeIntervalSince(lastStationaryDriftDate) >= 2.5 else { return }
+        lastStationaryDriftDate = now
+
         let baseAnchor = snap.currentPoint
-        let injected = config.driftEnabled
-            ? applyMicroDrift(to: baseAnchor, maxRadius: config.driftRadiusMeters)
-            : baseAnchor
+        let injected = applyMicroDrift(to: baseAnchor, maxRadius: config.driftRadiusMeters)
         snap.speedMps = 0
         snap.altitudeMeters = config.altitudeMeters
         sessionState = .running(snap)
@@ -374,7 +367,7 @@ final class LocationSimulationEngine: ObservableObject {
                 point: injected,
                 altitudeMeters: config.altitudeMeters,
                 horizontalAccuracy: config.accuracyMeters,
-                courseDegrees: snap.bearingDegrees,
+                courseDegrees: -1,
                 speedMps: 0,
                 timestamp: now
             )

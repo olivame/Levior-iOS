@@ -7,7 +7,6 @@ struct MainMapScreen: View {
     @State private var joystickOffset: CGSize = .zero
     @State private var joystickDragAccum: CGSize = .zero
     @State private var isJoystickCollapsed: Bool = false
-    @State private var showCoordSheet: Bool = false
 
     private let quickCategories = ["地铁站", "商场", "火车站", "公园", "写字楼", "医院"]
 
@@ -78,8 +77,8 @@ struct MainMapScreen: View {
                 VStack(spacing: isCompactSE ? 8 : 10) {
                     if !viewModel.isSearchPanelOpen {
                         HStack(alignment: .bottom, spacing: 8) {
-                            // Optional Draggable / Collapsible Mini Joystick on Left
-                            if viewModel.joystickVisible {
+                            // Optional Draggable / Collapsible Mini Joystick on Left (yields space if LayerPicker is open on compact SE3)
+                            if viewModel.joystickVisible && !(isCompactSE && viewModel.showLayerPicker) {
                                 FloatingMiniJoystickView(
                                     mode: viewModel.joystickMotionMode,
                                     isCollapsed: $isJoystickCollapsed,
@@ -105,16 +104,12 @@ struct MainMapScreen: View {
                                 .gesture(
                                     DragGesture()
                                         .onChanged { val in
-                                            if isJoystickCollapsed {
-                                                joystickDragAccum = val.translation
-                                            }
+                                            joystickDragAccum = val.translation
                                         }
                                         .onEnded { val in
-                                            if isJoystickCollapsed {
-                                                joystickOffset.width += val.translation.width
-                                                joystickOffset.height += val.translation.height
-                                                joystickDragAccum = .zero
-                                            }
+                                            joystickOffset.width += val.translation.width
+                                            joystickOffset.height += val.translation.height
+                                            joystickDragAccum = .zero
                                         }
                                 )
                             }
@@ -144,7 +139,7 @@ struct MainMapScreen: View {
                                 onToggleCrosshair: { viewModel.toggleCrosshairMode() },
                                 onOpenRoute: { viewModel.openRouteSheet() },
                                 onRecenter: { viewModel.recenterMap() },
-                                onOpenCoordInput: { showCoordSheet = true },
+                                onOpenCoordInput: { viewModel.showCoordinateAlert = true },
                                 onToggleJoystick: { viewModel.toggleJoystick() }
                             )
                         }
@@ -462,7 +457,7 @@ struct MainMapScreen: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
-        .sheet(isPresented: $showCoordSheet) {
+        .sheet(isPresented: $viewModel.showCoordinateAlert) {
             CoordinateInputSheet(
                 initialPoint: viewModel.selectedPoint,
                 initialSystem: viewModel.config.displaySystem
@@ -1006,15 +1001,17 @@ private struct FloatingMiniJoystickView: View {
                             }
                         } label: {
                             Image(systemName: "arrow.down.right.and.arrow.up.left")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
                         }
                         .buttonStyle(LeviorTapButtonStyle())
 
                         Button(action: onClose) {
                             Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
                         }
                         .buttonStyle(LeviorTapButtonStyle())
                     }

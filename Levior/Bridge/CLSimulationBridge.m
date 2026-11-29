@@ -83,12 +83,16 @@ typedef CFTypeRef _Nullable (*LeviorSecTaskCopyValueForEntitlementFn)(
         return nil;
     }
     id<LeviorCLSimulationManagerRuntime> typed = (id<LeviorCLSimulationManagerRuntime>)raw;
-    // 2 = deliver new simulated location immediately; 1 = repeat last location indefinitely until stopped
+    // 0 = Immediate delivery (value 2 fails enum decode in iOS 17 locationd!);
+    // 1 = RepeatLastLocation so locationd holds simulated coordinate cleanly without gaps.
     if ([typed respondsToSelector:@selector(setLocationDeliveryBehavior:)]) {
-        typed.locationDeliveryBehavior = 2;
+        typed.locationDeliveryBehavior = 0;
     }
     if ([typed respondsToSelector:@selector(setLocationRepeatBehavior:)]) {
         typed.locationRepeatBehavior = 1;
+    }
+    if ([typed respondsToSelector:@selector(setLocationInterval:)]) {
+        typed.locationInterval = 1.0;
     }
     self.simManager = typed;
     return typed;
@@ -115,24 +119,32 @@ typedef CFTypeRef _Nullable (*LeviorSecTaskCopyValueForEntitlementFn)(
             return NO;
         }
 
-        if ([mgr respondsToSelector:@selector(setLocationDeliveryBehavior:)]) {
-            mgr.locationDeliveryBehavior = 2;
-        }
-        if ([mgr respondsToSelector:@selector(setLocationRepeatBehavior:)]) {
-            mgr.locationRepeatBehavior = 1;
-        }
-
-        if ([mgr respondsToSelector:@selector(clearSimulatedLocations)]) {
-            [mgr clearSimulatedLocations];
-        }
-        if ([mgr respondsToSelector:@selector(appendSimulatedLocation:)]) {
-            [mgr appendSimulatedLocation:location];
-        }
         if (!self.simulationActive) {
+            // Configure behaviors once at session start; do NOT spam clearSimulatedLocations every tick!
+            if ([mgr respondsToSelector:@selector(setLocationDeliveryBehavior:)]) {
+                mgr.locationDeliveryBehavior = 0;
+            }
+            if ([mgr respondsToSelector:@selector(setLocationRepeatBehavior:)]) {
+                mgr.locationRepeatBehavior = 1;
+            }
+            if ([mgr respondsToSelector:@selector(setLocationInterval:)]) {
+                mgr.locationInterval = 1.0;
+            }
+            if ([mgr respondsToSelector:@selector(clearSimulatedLocations)]) {
+                [mgr clearSimulatedLocations];
+            }
+            if ([mgr respondsToSelector:@selector(appendSimulatedLocation:)]) {
+                [mgr appendSimulatedLocation:location];
+            }
             if ([mgr respondsToSelector:@selector(startLocationSimulation)]) {
                 [mgr startLocationSimulation];
             }
             self.simulationActive = YES;
+        } else {
+            // Stream update in place without clearing active simulation (eliminates real-GPS flash gaps)
+            if ([mgr respondsToSelector:@selector(appendSimulatedLocation:)]) {
+                [mgr appendSimulatedLocation:location];
+            }
         }
         if ([mgr respondsToSelector:@selector(flush)]) {
             [mgr flush];
