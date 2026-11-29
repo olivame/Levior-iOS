@@ -6,15 +6,60 @@ import IDevice
 
 struct TunnelDiagnosticResult: Equatable {
     let connected: Bool
+    let lockdownVerified: Bool
+    let deviceSummary: String
+    let needsDDIMount: Bool
     let protocolLabel: String
     let latencyMs: Int
     let message: String
     let hint: String
+
+    init(
+        connected: Bool,
+        lockdownVerified: Bool = false,
+        deviceSummary: String = "",
+        needsDDIMount: Bool = false,
+        protocolLabel: String = "",
+        latencyMs: Int = 0,
+        message: String,
+        hint: String
+    ) {
+        self.connected = connected
+        self.lockdownVerified = lockdownVerified
+        self.deviceSummary = deviceSummary
+        self.needsDDIMount = needsDDIMount
+        self.protocolLabel = protocolLabel
+        self.latencyMs = latencyMs
+        self.message = message
+        self.hint = hint
+    }
+}
+
+private struct DeviceProbeInfo {
+    let deviceName: String
+    let productVersion: String
+    let ecid: UInt64
+    let developerModeEnabled: Bool?
+    let mountedImageCount: Int?
+
+    var summaryLine: String {
+        var parts: [String] = []
+        if !deviceName.isEmpty { parts.append(deviceName) }
+        if !productVersion.isEmpty { parts.append("iOS \(productVersion)") }
+        if let dev = developerModeEnabled {
+            parts.append(dev ? "开发者模式已开" : "开发者模式未开")
+        }
+        if let imgs = mountedImageCount {
+            parts.append("已挂载镜像 \(imgs)")
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 
 /// Thread-safe Mode B location simulation engine powered by `jkcoxson/idevice` (`IDevice.xcframework`).
 /// Connects over LocalDevVPN / StosVPN (`10.7.0.1:62078`) using an imported `.mobiledevicepairing` file,
-/// opens `CoreDeviceProxy -> RSD -> RemoteServer -> DVT LocationSimulation` (iOS 17.0 ~ 26.x)
+/// probes `lockdownd` + `mobile_image_mounter` (with on-device Personalized DDI auto-mount),
+/// opens `CoreDeviceProxy -> RSD -> RemoteServer -> DVT LocationSimulation` (iOS 17.4 ~ 26.x)
 /// or falls back to `Lockdown LocationSimulation` (iOS <= 16), plus keeps lockdownd Heartbeat alive.
 final class IdeviceTunnelBridge {
     static let shared = IdeviceTunnelBridge()
@@ -80,7 +125,6 @@ final class IdeviceTunnelBridge {
                 try ensureConnectedLocked(host: host, pairingPath: pairingPath)
                 try setLocationLocked(lat: lat, lon: lon)
             } catch {
-                // One automatic reconnect attempt if iOS paused the loopback tunnel while backgrounded
                 teardownLocked(clearRemoteLocation: false)
                 do {
                     try ensureConnectedLocked(host: host, pairingPath: pairingPath)
@@ -98,22 +142,84 @@ final class IdeviceTunnelBridge {
         }
     }
 
-    /// One-tap end-to-end diagnostic verifying TCP reachability -> Pairing TLS -> CoreDeviceProxy/RSD -> DVT LocationSimulation.
+    /// Step-by-step end-to-end diagnostic:
+    /// 1. TCP reachability (`LocalDevVPN` 10.7.0.1:62078)
+    /// 2. Lockdown TLS StartSession + Device Info (`ProductVersion`, `DeveloperMode`, mounted DDI count)
+    /// 3. `CoreDeviceProxy -> RSD -> RemoteServer -> DVT LocationSimulation` (iOS 17.4 ~ 26.x) or Legacy Lockdown (<= 16)
     func testConnection(host: String, pairingPath: String) async -> TunnelDiagnosticResult {
         await withCheckedContinuation { cont in
             queue.async { [self] in
                 let startTime = Date()
                 let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "10.7.0.1" : host.trimmingCharacters(in: .whitespacesAndNewlines)
-                let wasAlreadyConnected = isConnectedLocked
 
+                #if canImport(IDevice)
+                guard FileManager.default.fileExists(atPath: pairingPath) else {
+                    cont.resume(returning: TunnelDiagnosticResult(
+                        connected: false,
+                        message: "尚未导入配对文件（.mobiledevicepairing / .plist）",
+                        hint: "请先在步骤 1 点击「导入文件」，导入电脑端 idevice_pair / SideStore 导出的配对文件。"
+                    ))
+                    return
+                }
+
+                // Step 1: Fast TCP reachability check
+                do {
+                    try Self.probeLockdownPort(host: cleanHost, port: 62078, timeoutSeconds: 1.8)
+                } catch {
+                    let ms = max(1, Int(Date().timeIntervalSince(startTime) * 1000))
+                    let desc = error.localizedDescription
+                    cont.resume(returning: TunnelDiagnosticResult(
+                        connected: false,
+                        latencyMs: ms,
+                        message: desc,
+                        hint: Self.diagnosticHint(for: desc, host: cleanHost)
+                    ))
+                    return
+                }
+
+                // Step 2: Lockdown TLS handshake + device/DDI inspection
+                var probeInfo: DeviceProbeInfo?
+                do {
+                    probeInfo = try probeDeviceInfoOnce(host: cleanHost, pairingPath: pairingPath)
+                } catch {
+                    let ms = max(1, Int(Date().timeIntervalSince(startTime) * 1000))
+                    let desc = error.localizedDescription
+                    cont.resume(returning: TunnelDiagnosticResult(
+                        connected: false,
+                        latencyMs: ms,
+                        message: desc,
+                        hint: Self.diagnosticHint(for: desc, host: cleanHost)
+                    ))
+                    return
+                }
+
+                let summary = probeInfo?.summaryLine ?? ""
+                let ver = probeInfo?.productVersion ?? ""
+
+                // Check Developer Mode explicitly before attempting DVT
+                if probeInfo?.developerModeEnabled == false {
+                    let ms = max(1, Int(Date().timeIntervalSince(startTime) * 1000))
+                    cont.resume(returning: TunnelDiagnosticResult(
+                        connected: false,
+                        lockdownVerified: true,
+                        deviceSummary: summary,
+                        latencyMs: ms,
+                        message: "LocalDevVPN 握手成功，但系统尚未开启「开发者模式」",
+                        hint: "请前往系统「设置 → 隐私与安全性 → 开发者模式」打开开关并重启 iPhone，重启后再测即可。"
+                    ))
+                    return
+                }
+
+                // Step 3: Full LocationSimulation channel handshake
                 do {
                     try ensureConnectedLocked(host: cleanHost, pairingPath: pairingPath)
                     let ms = max(1, Int(Date().timeIntervalSince(startTime) * 1000))
                     let proto = activeProtocolLabel.isEmpty ? "CoreDeviceProxy + DVT" : activeProtocolLabel
-                    // If we opened purely for diagnostics, leave tunnel warm for immediate start!
-                    _ = wasAlreadyConnected
                     cont.resume(returning: TunnelDiagnosticResult(
                         connected: true,
+                        lockdownVerified: true,
+                        deviceSummary: summary,
+                        needsDDIMount: false,
                         protocolLabel: proto,
                         latencyMs: ms,
                         message: "免越狱本地隧道已打通（\(proto) · \(ms) ms）",
@@ -123,17 +229,359 @@ final class IdeviceTunnelBridge {
                     let ms = max(1, Int(Date().timeIntervalSince(startTime) * 1000))
                     teardownLocked(clearRemoteLocation: false)
                     let desc = error.localizedDescription
+
+                    // Special accurate explanation for iOS 17.0 ~ 17.3.1 (Apple hadn't added CoreDeviceProxy yet!)
+                    if Self.isIOS170To173(ver) && (desc.contains("InvalidService") || desc.contains("CoreDeviceProxy") || desc.contains("开发者")) {
+                        cont.resume(returning: TunnelDiagnosticResult(
+                            connected: false,
+                            lockdownVerified: true,
+                            deviceSummary: summary,
+                            needsDDIMount: false,
+                            latencyMs: ms,
+                            message: "LocalDevVPN + 配对 TLS 已连通（iOS \(ver)），但系统版本不支持免越狱 CoreDeviceProxy",
+                            hint: "苹果从 iOS 17.4 起才内置免越狱 CoreDeviceProxy 通道（iOS 17.0–17.3.1 既移除了旧版定位服务又尚未加入 CoreDeviceProxy）。本机建议安装巨魔版并切回「模式 A · 巨魔/越狱」；iOS 17.4–26.x 免越狱设备将直接打通 DVT 定位注入。"
+                        ))
+                        return
+                    }
+
+                    // On iOS 17.4+, if DDI isn't mounted yet, offer 1-tap on-device Personalized DDI mount!
+                    let ddiUnmounted = (probeInfo?.mountedImageCount ?? 0) == 0 && Self.isIOS174OrLater(ver)
+                    let isServiceMissing = desc.contains("InvalidService") || desc.contains("DVT") || desc.contains("开发者") || desc.contains("NotFound")
+                    let shouldOfferDDI = ddiUnmounted || (Self.isIOS174OrLater(ver) && isServiceMissing)
+
                     cont.resume(returning: TunnelDiagnosticResult(
                         connected: false,
-                        protocolLabel: "",
+                        lockdownVerified: true,
+                        deviceSummary: summary,
+                        needsDDIMount: shouldOfferDDI,
                         latencyMs: ms,
-                        message: desc,
-                        hint: Self.diagnosticHint(for: desc, host: cleanHost)
+                        message: shouldOfferDDI ? "已连通 LocalDevVPN，但尚未挂载开发者镜像 (DDI)" : desc,
+                        hint: shouldOfferDDI
+                            ? "iPhone 重启后会卸载开发者镜像。点击下方「一键挂载开发者镜像 (DDI)」即可直接在手机上完成签名并挂载。"
+                            : Self.diagnosticHint(for: desc, host: cleanHost)
                     ))
                 }
+                #else
+                cont.resume(returning: TunnelDiagnosticResult(
+                    connected: false,
+                    message: "当前构建未链接 IDevice.xcframework",
+                    hint: "请安装 GitHub Releases 编译的官方 IPA。"
+                ))
+                #endif
             }
         }
     }
+
+    // MARK: - On-Device Personalized DDI Download & Mount (iOS 17.0 ~ 26.x)
+
+    func mountPersonalizedDDI(
+        host: String,
+        pairingPath: String,
+        onProgress: @escaping @Sendable (String) -> Void
+    ) async -> TunnelDiagnosticResult {
+        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "10.7.0.1" : host.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        #if canImport(IDevice)
+        guard FileManager.default.fileExists(atPath: pairingPath) else {
+            return TunnelDiagnosticResult(
+                connected: false,
+                message: "尚未导入配对文件",
+                hint: "请先在步骤 1 导入配对文件。"
+            )
+        }
+
+        // 1. Download or load cached universal iOS 17+ Personalized DDI assets (~17.9 MB)
+        onProgress("检查本地开发者镜像缓存...")
+        let bundle: DDIAssetBundle
+        do {
+            bundle = try await ensureCachedPersonalizedDDI(onProgress: onProgress)
+        } catch {
+            return TunnelDiagnosticResult(
+                connected: false,
+                lockdownVerified: true,
+                needsDDIMount: true,
+                message: "下载开发者镜像失败：\(error.localizedDescription)",
+                hint: "请检查网络连接后重试（镜像约 18 MB，下载后将永久缓存于本机）。"
+            )
+        }
+
+        // 2. Mount Personalized DDI via image_mounter_mount_personalized (auto Apple TSS signing!)
+        onProgress("正在向 Apple 申请个性化签名并挂载镜像...")
+        let mountError: Error? = await withCheckedContinuation { cont in
+            queue.async { [self] in
+                do {
+                    try mountPersonalizedDDILocked(host: cleanHost, pairingPath: pairingPath, bundle: bundle)
+                    cont.resume(returning: nil)
+                } catch {
+                    cont.resume(returning: error)
+                }
+            }
+        }
+
+        if let mountError {
+            let desc = mountError.localizedDescription
+            // If already mounted, treat as success and re-test!
+            if !desc.lowercased().contains("already") {
+                return TunnelDiagnosticResult(
+                    connected: false,
+                    lockdownVerified: true,
+                    needsDDIMount: true,
+                    message: "挂载开发者镜像失败：\(desc)",
+                    hint: "请确认已连接互联网（需访问 Apple TSS 签名）、LocalDevVPN 已开启且已打开开发者模式。"
+                )
+            }
+        }
+
+        // 3. Re-run full tunnel diagnostic so UI refreshes cleanly
+        onProgress("挂载完成，正在重新验证隧道...")
+        return await testConnection(host: cleanHost, pairingPath: pairingPath)
+        #else
+        return TunnelDiagnosticResult(
+            connected: false,
+            message: "当前构建未链接 IDevice.xcframework",
+            hint: "请安装 GitHub Releases 编译的官方 IPA。"
+        )
+        #endif
+    }
+
+    private struct DDIAssetBundle {
+        let imageData: Data
+        let trustCacheData: Data
+        let manifestData: Data
+    }
+
+    private func ensureCachedPersonalizedDDI(onProgress: @escaping @Sendable (String) -> Void) async throws -> DDIAssetBundle {
+        let fm = FileManager.default
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let cacheDir = appSupport.appendingPathComponent("LeviorDDI/Xcode_iOS_DDI_Personalized", isDirectory: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+
+        let manifestURL = cacheDir.appendingPathComponent("BuildManifest.plist")
+        let trustCacheURL = cacheDir.appendingPathComponent("Image.dmg.trustcache")
+        let imageURL = cacheDir.appendingPathComponent("Image.dmg")
+
+        let files: [(name: String, dest: URL, minBytes: Int)] = [
+            ("BuildManifest.plist", manifestURL, 100_000),
+            ("Image.dmg.trustcache", trustCacheURL, 500),
+            ("Image.dmg", imageURL, 5_000_000)
+        ]
+
+        let mirrorBases = [
+            "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/main/PersonalizedImages/Xcode_iOS_DDI_Personalized/",
+            "https://cdn.jsdelivr.net/gh/doronz88/DeveloperDiskImage@main/PersonalizedImages/Xcode_iOS_DDI_Personalized/",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/main/PersonalizedImages/Xcode_iOS_DDI_Personalized/"
+        ]
+
+        for item in files {
+            if let existing = try? Data(contentsOf: item.dest), existing.count >= item.minBytes {
+                continue
+            }
+            onProgress("正在下载 \(item.name)...")
+            var downloaded: Data?
+            var lastErr: Error?
+            for base in mirrorBases {
+                guard let url = URL(string: base + item.name) else { continue }
+                var req = URLRequest(url: url, timeoutInterval: 60)
+                req.setValue("Levior-iOS/0.2", forHTTPHeaderField: "User-Agent")
+                do {
+                    let (data, resp) = try await URLSession.shared.data(for: req)
+                    if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode), data.count >= item.minBytes {
+                        downloaded = data
+                        break
+                    }
+                } catch {
+                    lastErr = error
+                }
+            }
+            guard let finalData = downloaded else {
+                throw lastErr ?? LocationInjectorError.tunnelNotReady("无法下载 \(item.name)")
+            }
+            try finalData.write(to: item.dest, options: .atomic)
+        }
+
+        return DDIAssetBundle(
+            imageData: try Data(contentsOf: imageURL),
+            trustCacheData: try Data(contentsOf: trustCacheURL),
+            manifestData: try Data(contentsOf: manifestURL)
+        )
+    }
+
+    #if canImport(IDevice)
+    private func createTemporaryProvider(host: String, pairingPath: String, label: String) throws -> OpaquePointer {
+        var pairingPtr: OpaquePointer?
+        if let err = consumeError(
+            pairingPath.withCString { idevice_pairing_file_read($0, &pairingPtr) },
+            stage: "读取配对文件"
+        ) {
+            throw err
+        }
+        guard let validPairing = pairingPtr else {
+            throw LocationInjectorError.tunnelNotReady("配对文件解析失败")
+        }
+
+        var sockAddr = try Self.makeSockAddrIn(host: host, port: 62078)
+        var providerPtr: OpaquePointer?
+        let providerErr = withUnsafePointer(to: &sockAddr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                label.withCString { idevice_tcp_provider_new(saPtr, validPairing, $0, &providerPtr) }
+            }
+        }
+        if let err = consumeError(providerErr, stage: "初始化隧道提供器") {
+            idevice_pairing_file_free(validPairing)
+            throw err
+        }
+        guard let validProvider = providerPtr else {
+            throw LocationInjectorError.tunnelNotReady("无法创建 idevice TCP Provider")
+        }
+        return validProvider
+    }
+
+    private func probeDeviceInfoOnce(host: String, pairingPath: String) throws -> DeviceProbeInfo {
+        let provider = try createTemporaryProvider(host: host, pairingPath: pairingPath, label: "LeviorProbe")
+        defer { idevice_provider_free(provider) }
+
+        var ldPtr: OpaquePointer?
+        if let err = consumeError(lockdownd_connect(provider, &ldPtr), stage: "连接系统 lockdownd") {
+            throw err
+        }
+        guard let ld = ldPtr else {
+            throw LocationInjectorError.tunnelNotReady("无法连接 lockdownd")
+        }
+        defer { lockdownd_client_free(ld) }
+
+        var pfPtr: OpaquePointer?
+        if let err = consumeError(idevice_provider_get_pairing_file(provider, &pfPtr), stage: "提取配对证书") {
+            throw err
+        }
+        guard let pf = pfPtr else {
+            throw LocationInjectorError.tunnelNotReady("无法获取配对文件句柄")
+        }
+        defer { idevice_pairing_file_free(pf) }
+
+        if let err = consumeError(lockdownd_start_session(ld, pf), stage: "Lockdown TLS 握手") {
+            throw err
+        }
+
+        let deviceName = readLockdownString(client: ld, key: "DeviceName") ?? "iPhone"
+        let productVersion = readLockdownString(client: ld, key: "ProductVersion") ?? ""
+        let ecid = readLockdownUInt(client: ld, key: "UniqueChipID") ?? 0
+
+        var devMode: Bool? = nil
+        var imageCount: Int? = nil
+
+        var mounterPtr: OpaquePointer?
+        if let mErr = image_mounter_connect(provider, &mounterPtr) {
+            idevice_error_free(mErr)
+        } else if let mounter = mounterPtr {
+            defer { image_mounter_free(mounter) }
+
+            var status: Int32 = -1
+            if let qErr = image_mounter_query_developer_mode_status(mounter, &status) {
+                idevice_error_free(qErr)
+            } else {
+                devMode = (status == 1)
+            }
+
+            var devicesPtr: UnsafeMutablePointer<plist_t?>?
+            var devicesLen: Int = 0
+            if let cErr = image_mounter_copy_devices(mounter, &devicesPtr, &devicesLen) {
+                idevice_error_free(cErr)
+            } else {
+                imageCount = devicesLen
+                if let devicesPtr {
+                    idevice_plist_array_free(devicesPtr, UInt(devicesLen))
+                }
+            }
+        }
+
+        return DeviceProbeInfo(
+            deviceName: deviceName,
+            productVersion: productVersion,
+            ecid: ecid,
+            developerModeEnabled: devMode,
+            mountedImageCount: imageCount
+        )
+    }
+
+    private func mountPersonalizedDDILocked(host: String, pairingPath: String, bundle: DDIAssetBundle) throws {
+        try Self.probeLockdownPort(host: host, port: 62078, timeoutSeconds: 1.8)
+        let probe = try probeDeviceInfoOnce(host: host, pairingPath: pairingPath)
+        guard probe.ecid != 0 else {
+            throw LocationInjectorError.tunnelNotReady("未能读取设备 UniqueChipID (ECID)")
+        }
+
+        let provider = try createTemporaryProvider(host: host, pairingPath: pairingPath, label: "LeviorMounter")
+        defer { idevice_provider_free(provider) }
+
+        var mounterPtr: OpaquePointer?
+        if let err = consumeError(image_mounter_connect(provider, &mounterPtr), stage: "连接镜像挂载服务") {
+            throw err
+        }
+        guard let mounter = mounterPtr else {
+            throw LocationInjectorError.tunnelNotReady("无法创建 ImageMounter 句柄")
+        }
+        defer { image_mounter_free(mounter) }
+
+        let mountErr: UnsafeMutablePointer<IdeviceFfiError>? = bundle.imageData.withUnsafeBytes { imgBuf in
+            bundle.trustCacheData.withUnsafeBytes { tcBuf in
+                bundle.manifestData.withUnsafeBytes { mfBuf in
+                    let imgPtr = imgBuf.bindMemory(to: UInt8.self).baseAddress
+                    let tcPtr = tcBuf.bindMemory(to: UInt8.self).baseAddress
+                    let mfPtr = mfBuf.bindMemory(to: UInt8.self).baseAddress
+                    return image_mounter_mount_personalized(
+                        mounter,
+                        provider,
+                        imgPtr,
+                        bundle.imageData.count,
+                        tcPtr,
+                        bundle.trustCacheData.count,
+                        mfPtr,
+                        bundle.manifestData.count,
+                        nil,
+                        probe.ecid
+                    )
+                }
+            }
+        }
+        if let err = consumeError(mountErr, stage: "挂载个性化开发者镜像") {
+            throw err
+        }
+    }
+
+    private func readLockdownString(client: OpaquePointer, key: String) -> String? {
+        var outPlist: plist_t?
+        let err = key.withCString { cKey in
+            lockdownd_get_value(client, cKey, nil, &outPlist)
+        }
+        if let err {
+            idevice_error_free(err)
+            return nil
+        }
+        guard let node = outPlist else { return nil }
+        defer { plist_free(node) }
+
+        var len: UInt64 = 0
+        guard let ptr = plist_get_string_ptr(node, &len) else { return nil }
+        return String(cString: ptr)
+    }
+
+    private func readLockdownUInt(client: OpaquePointer, key: String) -> UInt64? {
+        var outPlist: plist_t?
+        let err = key.withCString { cKey in
+            lockdownd_get_value(client, cKey, nil, &outPlist)
+        }
+        if let err {
+            idevice_error_free(err)
+            return nil
+        }
+        guard let node = outPlist else { return nil }
+        defer { plist_free(node) }
+
+        var val: UInt64 = 0
+        plist_get_uint_val(node, &val)
+        return val
+    }
+    #endif
 
     // MARK: - Core FFI Lifecycle (Serial Queue Only)
 
@@ -158,45 +606,16 @@ final class IdeviceTunnelBridge {
             throw LocationInjectorError.tunnelNotReady("尚未导入配对文件（.mobiledevicepairing / .plist）")
         }
 
-        // 1. Fast non-blocking TCP reachability pre-check (fails in <= 1.5s if LocalDevVPN / StosVPN is off)
+        // 1. Fast non-blocking TCP reachability pre-check (fails in <= 1.8s if LocalDevVPN / StosVPN is off)
         try Self.probeLockdownPort(host: cleanHost, port: 62078, timeoutSeconds: 1.8)
 
-        // 2. Load pairing file via idevice FFI
-        var pairingPtr: OpaquePointer?
-        if let err = consumeError(
-            pairingPath.withCString { idevice_pairing_file_read($0, &pairingPtr) },
-            stage: "读取配对文件"
-        ) {
-            throw err
-        }
-        guard let validPairing = pairingPtr else {
-            throw LocationInjectorError.tunnelNotReady("配对文件解析失败，请重新用电脑端 idevice_pair / SideStore 生成")
-        }
-
-        // 3. Build sockaddr_in for LocalDevVPN / StosVPN host (default 10.7.0.1:62078)
-        var sockAddr = try Self.makeSockAddrIn(host: cleanHost, port: 62078)
-
-        var providerPtr: OpaquePointer?
-        let providerErr = withUnsafePointer(to: &sockAddr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
-                "Levior".withCString { labelPtr in
-                    idevice_tcp_provider_new(saPtr, validPairing, labelPtr, &providerPtr)
-                }
-            }
-        }
-        if let err = consumeError(providerErr, stage: "初始化隧道提供器") {
-            idevice_pairing_file_free(validPairing)
-            throw err
-        }
-        guard let validProvider = providerPtr else {
-            throw LocationInjectorError.tunnelNotReady("无法创建 idevice TCP Provider")
-        }
-        // validPairing is now owned by validProvider; never free validPairing directly.
+        // 2. Build provider
+        let validProvider = try createTemporaryProvider(host: cleanHost, pairingPath: pairingPath, label: "Levior")
         self.providerHandle = validProvider
         self.activeHost = cleanHost
         self.activePairingPath = pairingPath
 
-        // 4. Try modern iOS 17.0 ~ 26.x path: CoreDeviceProxy -> Software TCP Adapter -> RSD -> DVT RemoteServer -> LocationSimulation
+        // 3. Modern iOS 17.4 ~ 26.x path: CoreDeviceProxy -> Software TCP Adapter -> RSD -> DVT RemoteServer -> LocationSimulation
         var proxyPtr: OpaquePointer?
         let proxyErr = core_device_proxy_connect(validProvider, &proxyPtr)
         if proxyErr == nil, let validProxy = proxyPtr {
@@ -259,7 +678,7 @@ final class IdeviceTunnelBridge {
         // Capture CoreDeviceProxy error for fallback diagnostics
         let proxyErrorObj = consumeError(proxyErr, stage: "CoreDeviceProxy 握手")
 
-        // 5. Fallback for legacy iOS <= 16: lockdown_location_simulation_connect
+        // 4. Fallback for legacy iOS <= 16: lockdown_location_simulation_connect
         var legacyPtr: OpaquePointer?
         let legacyErr = lockdown_location_simulation_connect(validProvider, &legacyPtr)
         if legacyErr == nil, let validLegacy = legacyPtr {
@@ -357,28 +776,9 @@ final class IdeviceTunnelBridge {
         #if canImport(IDevice)
         heartbeatRunning = true
         heartbeatQueue.async { [weak self] in
-            var pairingPtr: OpaquePointer?
-            if let err = pairingPath.withCString({ idevice_pairing_file_read($0, &pairingPtr) }) {
-                idevice_error_free(err)
+            guard let validHbProvider = try? self?.createTemporaryProvider(host: host, pairingPath: pairingPath, label: "LeviorHB") else {
                 return
             }
-            guard let validPairing = pairingPtr,
-                  var sockAddr = try? Self.makeSockAddrIn(host: host, port: 62078) else {
-                if let p = pairingPtr { idevice_pairing_file_free(p) }
-                return
-            }
-            var hbProvider: OpaquePointer?
-            let pErr = withUnsafePointer(to: &sockAddr) { ptr in
-                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
-                    "LeviorHB".withCString { idevice_tcp_provider_new(saPtr, validPairing, $0, &hbProvider) }
-                }
-            }
-            if let pErr {
-                idevice_error_free(pErr)
-                idevice_pairing_file_free(validPairing)
-                return
-            }
-            guard let validHbProvider = hbProvider else { return }
             defer { idevice_provider_free(validHbProvider) }
 
             var hbClient: OpaquePointer?
@@ -407,7 +807,23 @@ final class IdeviceTunnelBridge {
         #endif
     }
 
-    // MARK: - POSIX TCP Probe & Error Translation
+    // MARK: - Version Parsing, POSIX TCP Probe & Error Translation
+
+    private static func parseVersion(_ version: String) -> (Int, Int) {
+        let comps = version.split(separator: ".").compactMap { Int($0) }
+        guard !comps.isEmpty else { return (0, 0) }
+        return (comps[0], comps.count > 1 ? comps[1] : 0)
+    }
+
+    private static func isIOS170To173(_ version: String) -> Bool {
+        let (maj, min) = parseVersion(version)
+        return maj == 17 && min < 4
+    }
+
+    private static func isIOS174OrLater(_ version: String) -> Bool {
+        let (maj, min) = parseVersion(version)
+        return maj > 17 || (maj == 17 && min >= 4)
+    }
 
     private static func makeSockAddrIn(host: String, port: UInt16) throws -> sockaddr_in {
         var addr = sockaddr_in()
@@ -469,6 +885,9 @@ final class IdeviceTunnelBridge {
 
     private static func translateError(stage: String, code: Int32, subCode: Int32, rawMessage: String) -> Error {
         let lower = rawMessage.lowercased()
+        if lower.contains("early eof") || lower.contains("unexpectedeof") || lower.contains("broken pipe") || lower.contains("connection reset") {
+            return LocationInjectorError.tunnelNotReady("\(stage)被系统断开：本机未开启「通过 Wi-Fi 同步」网络锁服务（\(rawMessage)）")
+        }
         if lower.contains("invalidhostid") || lower.contains("pairing") || lower.contains("tls") || lower.contains("ssl") {
             return LocationInjectorError.tunnelNotReady("\(stage)失败：配对文件不匹配或已失效，请重新连接电脑生成配对文件（\(rawMessage)）")
         }
@@ -482,8 +901,11 @@ final class IdeviceTunnelBridge {
     }
 
     private static func diagnosticHint(for errorMessage: String, host: String) -> String {
+        if errorMessage.contains("Wi-Fi 同步") || errorMessage.lowercased().contains("early eof") || errorMessage.lowercased().contains("broken pipe") {
+            return "请用数据线连一次电脑，在 iTunes / 访达中勾选「通过 Wi-Fi 与此 iPhone 同步」（开启 EnableWifiConnections），或使用电脑端 idevice_pair 启用 Wi-Fi 同步后即可拔线使用。"
+        }
         if errorMessage.contains("尚未导入配对文件") {
-            return "请先点击上方「导入配对文件」，导入电脑端 idevice_pair / SideStore 生成的 .mobiledevicepairing 文件。"
+            return "请先点击上方「导入文件」，导入电脑端 idevice_pair / SideStore 生成的 .mobiledevicepairing 文件。"
         }
         if errorMessage.contains("VPN") || errorMessage.contains("超时") || errorMessage.contains("不可达") {
             return "请先在 App Store 安装并开启 LocalDevVPN（或 StosVPN），确保 VPN 图标出现在状态栏且目标地址为 \(host)。"
@@ -492,8 +914,8 @@ final class IdeviceTunnelBridge {
             return "请在电脑端重新信任本机并导出新的配对文件（每台设备专属，重置或换机后需重新导出）。"
         }
         if errorMessage.contains("开发者") || errorMessage.contains("DeveloperDiskImage") {
-            return "请在系统「设置 → 隐私与安全性 → 开发者模式」打开开关重启；若仍提示未挂载 DDI，请先用电脑或 SideStore/StikDebug 挂载一次开发者镜像。"
+            return "请在系统「设置 → 隐私与安全性 → 开发者模式」打开开关重启；若仍提示未挂载 DDI，请点击下方「一键挂载开发者镜像 (DDI)」。"
         }
-        return "请确认：① 配对文件属于本机；② LocalDevVPN / StosVPN 已连接；③ 系统已开启开发者模式。"
+        return "请确认：① 已开启一次电脑 Wi-Fi 同步；② 配对文件属于本机；③ LocalDevVPN / StosVPN 已连接；④ 系统已开启开发者模式。"
     }
 }

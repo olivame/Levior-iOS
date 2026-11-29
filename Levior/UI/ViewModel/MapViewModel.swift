@@ -67,6 +67,8 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
     // Settings / Tunnel Diagnostics / Update Status
     @Published var isConnectingTunnel: Bool = false
     @Published var isTestingTunnel: Bool = false
+    @Published var isMountingDDI: Bool = false
+    @Published var ddiMountProgress: String = ""
     @Published var tunnelDiagnostic: TunnelDiagnosticResult?
     @Published var pairingFileInfo: PairingFileInfo?
     @Published var isValidatingKey: Bool = false
@@ -977,14 +979,37 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
     }
 
     func testTunnelConnection() {
-        guard !isTestingTunnel else { return }
+        guard !isTestingTunnel, !isMountingDDI else { return }
         isTestingTunnel = true
         tunnelDiagnostic = nil
         Task {
             let res = await engine.testTunnelConnection()
             isTestingTunnel = false
             tunnelDiagnostic = res
-            showToast(res.connected ? "本地隧道已打通（\(res.latencyMs) ms）" : "隧道测试未通过，请查看下方排错指引")
+            if res.connected {
+                showToast("本地隧道已打通（\(res.latencyMs) ms）")
+            } else if res.lockdownVerified {
+                showToast("已连通 LocalDevVPN，请查看下方状态详情")
+            } else {
+                showToast("隧道测试未通过，请查看下方排错指引")
+            }
+        }
+    }
+
+    func mountPersonalizedDDI() {
+        guard !isMountingDDI, !isTestingTunnel else { return }
+        isMountingDDI = true
+        ddiMountProgress = "正在准备开发者镜像..."
+        Task {
+            let res = await engine.mountPersonalizedDDI { [weak self] progress in
+                Task { @MainActor in
+                    self?.ddiMountProgress = progress
+                }
+            }
+            isMountingDDI = false
+            ddiMountProgress = ""
+            tunnelDiagnostic = res
+            showToast(res.connected ? "开发者镜像挂载成功，隧道已打通" : "请查看下方挂载结果")
         }
     }
 

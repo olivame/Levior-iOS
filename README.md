@@ -17,8 +17,8 @@ Android 版仓库：[olivame/Levior](https://github.com/olivame/Levior)
 ## 核心特性
 
 - **双模式 `LocationInjector` 注入架构**：
-  - **模式 A（巨魔 / 越狱直通，已就绪）**：动态桥接系统 `CLSimulationManager` 并内置 `com.apple.locationd.simulation` 等权限签名（`ldid`），无需电脑、无需 VPN 与配对文件，适用于 **TrollStore（≤ iOS 17.0）** 及 **Dopamine 越狱 + TrollStore Lite（≤ iOS 17.3.1）**。
-  - **模式 B（iOS 17.4 ~ 26.x 免越狱本地隧道，Phase 2 接入中）**：预留配对文件导入与 `jkcoxson/idevice` + `LocalDevVPN` 隧道注入接口。
+  - **模式 A（巨魔 / 越狱直通）**：动态桥接系统 `CLSimulationManager` 并内置 `com.apple.locationd.simulation` 等权限签名（`ldid`），无需电脑、无需 VPN 与配对文件，适用于 **TrollStore（≤ iOS 17.0）** 及 **Dopamine 越狱 + TrollStore Lite（≤ iOS 17.3.1）**。
+  - **模式 B（iOS 17.4 ~ 26.x 免越狱本地隧道）**：内置静态链接的 [`jkcoxson/idevice`](https://github.com/jkcoxson/idevice) 引擎，配合 **LocalDevVPN / StosVPN** + 配对文件通过 `CoreDeviceProxy → RSD → DVT LocationSimulation` 全自动注入定位，支持应用内一键校验隧道与自动签名挂载 Personalized DeveloperDiskImage (DDI)。
 - **高透毛玻璃全屏工作台（适配 4.7 寸 SE3 与全面屏）**：
   - 针对 `375 × 667 pt` 小屏（iPhone SE2 / SE3）与现代全面屏分别优化控件密度，可折叠悬浮微摇杆绝不遮挡半屏视野。
 - **4 套国内免代理直连底图 + 零偏移坐标桥接**：
@@ -34,11 +34,25 @@ Android 版仓库：[olivame/Levior](https://github.com/olivame/Levior)
 
 ---
 
-## 安装说明（TrollStore / 越狱设备）
+## 安装说明
 
-1. 前往 [Releases](https://github.com/olivame/Levior-iOS/releases) 或 [GitHub Actions Artifacts](https://github.com/olivame/Levior-iOS/actions) 下载最新 `Levior-iOS-v*-TrollStore.ipa`。
+### 方式一：TrollStore / 越狱设备（iOS 16.0 – 17.3.1 推荐）
+
+1. 前往 [Releases](https://github.com/olivame/Levior-iOS/releases) 下载最新 `Levior-iOS-v*-TrollStore.ipa`。
 2. 在 iPhone 上使用 **TrollStore** 或 **TrollStore Lite（Dopamine 越狱）** 打开并安装 `.ipa`。
 3. 打开「悬锚」，在「设置 → 定位注入引擎」中可看到绿色的 **`CLSimulationManager 直通已就绪`** 状态。
+
+### 方式二：免越狱侧载（iOS 17.4 – 26.x 推荐）
+
+1. 下载无私有权限纯净包 `Levior-iOS-v*-Sideload.ipa`，通过 **SideStore / AltStore / Sideloadly / 爱思助手 / 个人证书** 安装到 iPhone。
+2. 在 App Store 安装并打开 **[LocalDevVPN](https://apps.apple.com/app/localdevvpn/id6755608044)**（或 StosVPN），开启本机回环 VPN（默认 `10.7.0.1`）。
+3. 用数据线将 iPhone 连接电脑一次：
+   - 在 iTunes / 访达中勾选 **「通过 Wi-Fi 与此 iPhone 同步」**（开启系统 `EnableWifiConnections`，只需一次，否则本机 `lockdownd` 会直接断开 `early eof`）；
+   - 使用 [`idevice_pair`](https://github.com/jkcoxson/idevice_pair/releases) 或 SideStore 导出本机专属 `.mobiledevicepairing` 配对文件并传到手机。
+4. 在 iPhone **「设置 → 隐私与安全性 → 开发者模式」** 打开开关并重启。
+5. 打开「悬锚 → 设置 → 定位注入引擎 → 模式 B」，导入配对文件并点击 **「3. 测试本地隧道握手」**（若重启后未挂载开发者镜像，点击卡片内 **「一键挂载开发者镜像 (DDI)」** 即可直接完成签名挂载）。
+
+> 注：iOS 17.0 – 17.3.1 系统既移除了旧版 lockdown 定位服务，又尚未内置 iOS 17.4+ 的 `CoreDeviceProxy`，因此该区间设备请使用方式一（TrollStore / 越狱模式 A）。
 
 ---
 

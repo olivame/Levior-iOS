@@ -147,12 +147,25 @@ final class IdeviceTunnelInjector: LocationInjector {
         guard let pairingURL = LeviorStore.shared.pairingFileURL else {
             return TunnelDiagnosticResult(
                 connected: false,
-                protocolLabel: "",
-                latencyMs: 0,
                 message: "尚未导入配对文件（.mobiledevicepairing / .plist）",
-                hint: "请先在步骤 1 点击「导入配对文件」，导入电脑端 idevice_pair / SideStore 导出的配对文件。"
+                hint: "请先在步骤 1 点击「导入文件」，导入电脑端 idevice_pair / SideStore 导出的配对文件。"
             )
         }
         return await bridge.testConnection(host: tunnelHost, pairingPath: pairingURL.path)
+    }
+
+    func mountPersonalizedDDI(onProgress: @escaping @Sendable (String) -> Void) async -> TunnelDiagnosticResult {
+        guard let pairingURL = LeviorStore.shared.pairingFileURL else {
+            return TunnelDiagnosticResult(
+                connected: false,
+                message: "尚未导入配对文件（.mobiledevicepairing / .plist）",
+                hint: "请先在步骤 1 点击「导入文件」。"
+            )
+        }
+        return await bridge.mountPersonalizedDDI(
+            host: tunnelHost,
+            pairingPath: pairingURL.path,
+            onProgress: onProgress
+        )
     }
 }

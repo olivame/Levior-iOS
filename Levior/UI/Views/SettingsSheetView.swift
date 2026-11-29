@@ -315,19 +315,58 @@ struct SettingsSheetView: View {
                                             .buttonStyle(LeviorTapButtonStyle())
 
                                             if let diag = viewModel.tunnelDiagnostic {
-                                                VStack(alignment: .leading, spacing: 4) {
-                                                    HStack(spacing: 6) {
-                                                        Image(systemName: diag.connected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                                            .foregroundStyle(diag.connected ? accent : LeviorPalette.amber)
+                                                VStack(alignment: .leading, spacing: 6) {
+                                                    HStack(alignment: .top, spacing: 6) {
+                                                        Image(systemName: diag.connected ? "checkmark.circle.fill" : (diag.lockdownVerified ? "info.circle.fill" : "exclamationmark.triangle.fill"))
+                                                            .foregroundStyle(diag.connected ? accent : (diag.lockdownVerified ? accent : LeviorPalette.amber))
+                                                            .padding(.top, 1)
                                                         Text(diag.message)
                                                             .font(.system(size: 12, weight: .semibold))
                                                             .foregroundStyle(primaryInk)
+                                                            .fixedSize(horizontal: false, vertical: true)
+                                                    }
+                                                    if !diag.deviceSummary.isEmpty {
+                                                        Text(diag.deviceSummary)
+                                                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                                            .foregroundStyle(accent)
+                                                            .padding(.horizontal, 8)
+                                                            .padding(.vertical, 3)
+                                                            .background(Capsule().fill(accentSoft))
                                                     }
                                                     if !diag.hint.isEmpty {
                                                         Text(diag.hint)
                                                             .font(.system(size: 11.5))
                                                             .foregroundStyle(secondaryInk)
                                                             .fixedSize(horizontal: false, vertical: true)
+                                                    }
+                                                    if diag.needsDDIMount {
+                                                        Button {
+                                                            viewModel.mountPersonalizedDDI()
+                                                        } label: {
+                                                            HStack(spacing: 6) {
+                                                                if viewModel.isMountingDDI {
+                                                                    ProgressView()
+                                                                        .scaleEffect(0.75)
+                                                                        .tint(accent)
+                                                                } else {
+                                                                    Image(systemName: "externaldrive.badge.plus")
+                                                                        .font(.system(size: 13))
+                                                                }
+                                                                Text(viewModel.isMountingDDI ? (viewModel.ddiMountProgress.isEmpty ? "正在挂载开发者镜像..." : viewModel.ddiMountProgress) : "一键挂载开发者镜像 (DDI)")
+                                                                    .font(.system(size: 12.5, weight: .semibold))
+                                                            }
+                                                            .foregroundStyle(accent)
+                                                            .frame(maxWidth: .infinity)
+                                                            .padding(.vertical, 8)
+                                                            .background(
+                                                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                                    .fill(accentSoft)
+                                                                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(accent.opacity(0.35), lineWidth: 1))
+                                                            )
+                                                        }
+                                                        .disabled(viewModel.isMountingDDI)
+                                                        .buttonStyle(LeviorTapButtonStyle())
+                                                        .padding(.top, 2)
                                                     }
                                                 }
                                                 .padding(10)

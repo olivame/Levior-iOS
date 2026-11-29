@@ -52,6 +52,11 @@ final class LocationSimulationEngine: ObservableObject {
         return await tunnelInjector.testConnection()
     }
 
+    func mountPersonalizedDDI(onProgress: @escaping @Sendable (String) -> Void) async -> TunnelDiagnosticResult {
+        tunnelInjector.tunnelHost = config.tunnelHost
+        return await tunnelInjector.mountPersonalizedDDI(onProgress: onProgress)
+    }
+
     func setJoystickVector(_ vector: JoystickVector) {
         self.joystickVector = vector
     }
