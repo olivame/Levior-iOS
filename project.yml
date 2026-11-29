@@ -1,0 +1,41 @@
+name: Levior
+options:
+  bundleIdPrefix: app.levior
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CLANG_ENABLE_MODULES: YES
+    ENABLE_BITCODE: NO
+
+targets:
+  Levior:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Levior
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.levior.ios
+        PRODUCT_NAME: Levior
+        INFOPLIST_FILE: Config/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Config/Levior.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: Levior/Bridge/Levior-Bridging-Header.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        SUPPORTS_MACCATALYST: NO
+    dependencies:
+      - sdk: CoreLocation.framework
+      - sdk: MapKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: UIKit.framework
+      - sdk: Security.framework

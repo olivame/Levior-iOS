@@ -1,0 +1,15 @@
+# Xcode / macOS
+build/
+DerivedData/
+*.xcodeproj/project.xcworkspace/
+*.xcodeproj/xcuserdata/
+xcuserdata/
+*.ipa
+*.dSYM.zip
+*.dSYM
+Payload/
+dist/
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
