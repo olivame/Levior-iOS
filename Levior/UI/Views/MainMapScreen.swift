@@ -314,7 +314,7 @@ struct MainMapScreen: View {
                                             .frame(width: 32, height: 32)
                                             .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.borderless)
+                                    .buttonStyle(LeviorTapButtonStyle())
                                 }
                             }
                             .frame(height: isCompactSE ? 42 : 44)
@@ -417,7 +417,8 @@ struct MainMapScreen: View {
                     LibraryDrawerView(viewModel: viewModel)
                         .frame(width: drawerWidth)
                         .frame(maxHeight: .infinity)
-                        .offset(x: viewModel.isDrawerOpen ? 0 : -(drawerWidth + 24))
+                        .offset(x: viewModel.isDrawerOpen ? 0 : -(drawerWidth + 64))
+                        .opacity(viewModel.isDrawerOpen ? 1.0 : 0.0)
                         .gesture(
                             DragGesture(minimumDistance: 20)
                                 .onEnded { val in
@@ -449,7 +450,7 @@ struct MainMapScreen: View {
         }
         .sheet(isPresented: $viewModel.showRouteSheet) {
             RoutePlannerSheet(viewModel: viewModel)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.fraction(0.78), .large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $viewModel.showSettingsSheet) {
@@ -849,6 +850,7 @@ private struct MultiStopDrawBannerView: View {
                         .background(Capsule().fill(Color.secondary.opacity(0.16)))
                         .buttonStyle(LeviorTapButtonStyle())
 
+                    let addTint = isDarkBackdrop ? Color(red: 0.42, green: 0.74, blue: 1.0) : LeviorPalette.accent
                     Button(action: onAddPoint) {
                         HStack(spacing: 3) {
                             Image(systemName: "plus")
@@ -856,10 +858,10 @@ private struct MultiStopDrawBannerView: View {
                             Text("加点")
                                 .font(.system(size: 12, weight: .semibold))
                         }
-                        .foregroundStyle(LeviorPalette.accent)
+                        .foregroundStyle(addTint)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(LeviorPalette.accentSoft))
+                        .background(Capsule().fill(addTint.opacity(isDarkBackdrop ? 0.24 : 0.14)))
                     }
                     .buttonStyle(LeviorTapButtonStyle())
 
@@ -1071,8 +1073,18 @@ private struct SearchDropdownPanel: View {
     let onOpenSettings: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+        ViewThatFits(in: .vertical) {
+            panelContent
+            ScrollView {
+                panelContent
+            }
+            .frame(height: maxHeight)
+        }
+        .frame(maxHeight: maxHeight)
+    }
+
+    private var panelContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
                 if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -1193,9 +1205,7 @@ private struct SearchDropdownPanel: View {
                     }
                     .buttonStyle(LeviorTapButtonStyle())
                 }
-            }
         }
-        .frame(maxHeight: maxHeight)
     }
 }
 
