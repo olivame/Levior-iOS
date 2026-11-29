@@ -288,13 +288,12 @@ final class GeocodingClient {
     // MARK: - Apple MKLocalSearch (AutoNavi CN Data, Local + Cross-City Broad Fallback)
 
     private func searchMapKit(query: String, biasCenter: GeoPoint) async -> [GeocodedPlace] {
-        let localItems = await runMapKitSearch(query: query, biasCenter: biasCenter, boundedMeters: 50_000)
-        if localItems.count >= 4 {
-            return localItems
+        // Single fast AutoNavi-backed MKLocalSearch with 120km soft bias (returns both local POIs & cross-city landmarks in 1 roundtrip)
+        let items = await runMapKitSearch(query: query, biasCenter: biasCenter, boundedMeters: 120_000)
+        if !items.isEmpty {
+            return items
         }
-        // Broad fallback so cross-city searches (e.g. searching "外滩" while map is in Beijing) work cleanly
-        let broadItems = await runMapKitSearch(query: query, biasCenter: biasCenter, boundedMeters: nil)
-        return localItems + broadItems
+        return await runMapKitSearch(query: query, biasCenter: biasCenter, boundedMeters: nil)
     }
 
     private func runMapKitSearch(query: String, biasCenter: GeoPoint, boundedMeters: Double?) async -> [GeocodedPlace] {

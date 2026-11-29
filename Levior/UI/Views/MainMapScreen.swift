@@ -186,43 +186,46 @@ struct MainMapScreen: View {
                         )
                     }
 
-                    // Bottom Preview Card OR Active Anchor Card (Android 24pt rounded glass sheet)
-                    LeviorGlassCard(
-                        glassEnabled: viewModel.config.glassEffectEnabled,
-                        isDarkBackdrop: isDarkBackdrop,
-                        cornerRadius: isCompactSE ? 22 : 24
-                    ) {
-                        if let preview = viewModel.previewPlace {
-                            SearchPreviewCardContent(
-                                place: preview,
-                                displaySystem: viewModel.config.displaySystem,
-                                isDarkBackdrop: isDarkBackdrop,
-                                compact: isCompactSE,
-                                onBack: { viewModel.returnToSearchList() },
-                                onDismiss: { viewModel.previewPlace = nil },
-                                onRoute: { viewModel.routeToPreviewPlace() },
-                                onConfirm: { viewModel.confirmPreviewPlace() }
-                            )
-                        } else {
-                            ActiveAnchorCardContent(
-                                name: viewModel.selectedName,
-                                address: viewModel.selectedAddress,
-                                point: activePoint.toSystem(viewModel.config.displaySystem),
-                                altitudeMeters: viewModel.currentDisplayAltitude,
-                                isFavorited: viewModel.isCurrentAnchorFavorited,
-                                running: viewModel.sessionState.runningSnapshot,
-                                isDarkBackdrop: isDarkBackdrop,
-                                compact: isCompactSE,
-                                onBookmark: { viewModel.toggleFavoriteCurrentAnchor() },
-                                onStartOrStop: { viewModel.startOrStopSimulation() },
-                                onTogglePause: { viewModel.togglePause() }
-                            )
+                    // Bottom Preview Card OR Active Anchor Card (hidden while search panel is open so keyboard never crowds results!)
+                    if !viewModel.isSearchPanelOpen {
+                        LeviorGlassCard(
+                            glassEnabled: viewModel.config.glassEffectEnabled,
+                            isDarkBackdrop: isDarkBackdrop,
+                            cornerRadius: isCompactSE ? 22 : 24
+                        ) {
+                            if let preview = viewModel.previewPlace {
+                                SearchPreviewCardContent(
+                                    place: preview,
+                                    displaySystem: viewModel.config.displaySystem,
+                                    isDarkBackdrop: isDarkBackdrop,
+                                    compact: isCompactSE,
+                                    onBack: { viewModel.returnToSearchList() },
+                                    onDismiss: { viewModel.previewPlace = nil },
+                                    onRoute: { viewModel.routeToPreviewPlace() },
+                                    onConfirm: { viewModel.confirmPreviewPlace() }
+                                )
+                            } else {
+                                ActiveAnchorCardContent(
+                                    name: viewModel.selectedName,
+                                    address: viewModel.selectedAddress,
+                                    point: activePoint.toSystem(viewModel.config.displaySystem),
+                                    altitudeMeters: viewModel.currentDisplayAltitude,
+                                    isFavorited: viewModel.isCurrentAnchorFavorited,
+                                    running: viewModel.sessionState.runningSnapshot,
+                                    isDarkBackdrop: isDarkBackdrop,
+                                    compact: isCompactSE,
+                                    onBookmark: { viewModel.toggleFavoriteCurrentAnchor() },
+                                    onStartOrStop: { viewModel.startOrStopSimulation() },
+                                    onTogglePause: { viewModel.togglePause() }
+                                )
+                            }
                         }
                     }
                 }
                 .padding(.horizontal, outerPad)
                 .padding(.bottom, isCompactSE ? 10 : 12)
             }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .overlay(alignment: .top) {
                 // Top Bar: Standalone 44pt Circular Sidebar Button (iOS reliability) + Android Search Pill
                 VStack(spacing: 8) {
