@@ -26,8 +26,8 @@ final class GeocodingClient {
 
     private let fastOverseasSession: URLSession = {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 3.0
-        cfg.timeoutIntervalForResource = 3.2
+        cfg.timeoutIntervalForRequest = 1.8
+        cfg.timeoutIntervalForResource = 2.0
         cfg.httpAdditionalHeaders = [
             "User-Agent": "Levior-iOS/1.0 (https://github.com/olivame/Levior-iOS)",
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
@@ -123,17 +123,17 @@ final class GeocodingClient {
     private func searchChinaFirstFree(query: String, biasCenter: GeoPoint) async -> [GeocodedPlace] {
         let offline = ChinaOfflineGazetteer.match(query: query, biasCenter: biasCenter)
 
-        async let mkTask = searchMapKit(query: query, biasCenter: biasCenter)
-        async let photonTask = searchPhoton(query: query, biasCenter: biasCenter)
-        async let arcgisTask = searchArcGis(query: query, biasCenter: biasCenter)
-        async let nomTask = searchNominatim(query: query, biasCenter: biasCenter)
-
-        let mkResults = await mkTask
-        // Fast path: if AutoNavi-backed MKLocalSearch already returns rich local POIs (>= 5), return fast!
-        if mkResults.count >= 5 {
+        let mkResults = await searchMapKit(query: query, biasCenter: biasCenter)
+        // Fast path: AutoNavi-backed MKLocalSearch responds in ~250-450ms in Mainland China;
+        // return immediately when >= 2 hits (or >= 1 hit + offline hits) so overseas timeouts never stall UI!
+        if mkResults.count >= 2 || (!mkResults.isEmpty && !offline.isEmpty) {
             let merged = deduplicateAndRank(mkResults + offline, query: query, biasCenter: biasCenter)
             return Array(merged.prefix(12))
         }
+
+        async let photonTask = searchPhoton(query: query, biasCenter: biasCenter)
+        async let arcgisTask = searchArcGis(query: query, biasCenter: biasCenter)
+        async let nomTask = searchNominatim(query: query, biasCenter: biasCenter)
 
         let (photonResults, arcgisResults, nomResults) = await (photonTask, arcgisTask, nomTask)
         var merged: [GeocodedPlace] = []
@@ -499,10 +499,18 @@ final class GeocodingClient {
 
     private func deduplicateAndRank(_ items: [GeocodedPlace], query: String, biasCenter: GeoPoint) -> [GeocodedPlace] {
         let qLower = query.lowercased()
+        func matchScore(_ name: String) -> Int {
+            let n = name.lowercased()
+            if n == qLower { return 3 }
+            if n.hasPrefix(qLower) { return 2 }
+            if n.contains(qLower) { return 1 }
+            return 0
+        }
+
         let sorted = items.sorted { a, b in
-            let aExact = a.name.lowercased().contains(qLower)
-            let bExact = b.name.lowercased().contains(qLower)
-            if aExact != bExact { return aExact }
+            let sa = matchScore(a.name)
+            let sb = matchScore(b.name)
+            if sa != sb { return sa > sb }
             return (a.distanceMeters ?? .greatestFiniteMagnitude) < (b.distanceMeters ?? .greatestFiniteMagnitude)
         }
 
