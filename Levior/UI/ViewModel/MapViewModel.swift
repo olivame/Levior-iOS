@@ -25,6 +25,7 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
     @Published var searchQuery: String = ""
     @Published var searchResults: [GeocodedPlace] = []
     @Published var isSearching: Bool = false
+    @Published var searchEmptyHint: Bool = false
     @Published var isSearchPanelOpen: Bool = false
     @Published var previewPlace: GeocodedPlace?
     @Published var clipboardDetectedPlace: GeocodedPlace?
@@ -218,6 +219,7 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
         searchQuery = query
         isSearchPanelOpen = true
         previewPlace = nil
+        searchEmptyHint = false
         searchTask?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -226,9 +228,9 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
             return
         }
         searchTask = Task {
-            try? await Task.sleep(nanoseconds: 280_000_000)
+            try? await Task.sleep(nanoseconds: 250_000_000)
             guard !Task.isCancelled else { return }
-            await performSearch(trimmed)
+            await performSearch(trimmed, isFullSearch: false)
         }
     }
 
@@ -237,24 +239,54 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
         guard !q.isEmpty else { return }
         searchQuery = q
         isSearchPanelOpen = true
+        previewPlace = nil
+        searchEmptyHint = false
         recordRecentSearch(q)
         searchTask?.cancel()
         searchTask = Task {
-            await performSearch(q)
+            await performSearch(q, isFullSearch: true)
         }
     }
 
-    private func performSearch(_ query: String) async {
+    func clearSearchInput() {
+        searchTask?.cancel()
+        searchQuery = ""
+        searchResults = []
+        isSearching = false
+        searchEmptyHint = false
+    }
+
+    func closeSearchPanel() {
+        searchTask?.cancel()
+        isSearchPanelOpen = false
+        isSearching = false
+        searchEmptyHint = false
+        previewPlace = nil
+    }
+
+    private func performSearch(_ query: String, isFullSearch: Bool) async {
         isSearching = true
-        let list = await GeocodingClient.shared.search(
-            query: query,
-            biasCenter: viewportCenter,
-            amapKey: config.amapWebKey,
-            tiandituToken: config.tiandituToken
-        )
+        searchEmptyHint = false
+        let list: [GeocodedPlace]
+        if isFullSearch {
+            list = await GeocodingClient.shared.search(
+                query: query,
+                biasCenter: viewportCenter,
+                amapKey: config.amapWebKey,
+                tiandituToken: config.tiandituToken
+            )
+        } else {
+            list = await GeocodingClient.shared.suggest(
+                query: query,
+                biasCenter: viewportCenter,
+                amapKey: config.amapWebKey,
+                tiandituToken: config.tiandituToken
+            )
+        }
         guard !Task.isCancelled else { return }
         isSearching = false
         searchResults = list
+        searchEmptyHint = list.isEmpty
     }
 
     func previewSearchPlace(_ place: GeocodedPlace) {
@@ -501,10 +533,10 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
             return
         }
         routeSearchTask = Task {
-            try? await Task.sleep(nanoseconds: 260_000_000)
+            try? await Task.sleep(nanoseconds: 240_000_000)
             guard !Task.isCancelled else { return }
             isRouteSearching = true
-            let res = await GeocodingClient.shared.search(
+            let res = await GeocodingClient.shared.suggest(
                 query: trimmed,
                 biasCenter: viewportCenter,
                 amapKey: config.amapWebKey,

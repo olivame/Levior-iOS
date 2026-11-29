@@ -286,19 +286,28 @@ struct MainMapScreen: View {
                         }
                         .buttonStyle(.borderless)
 
-                        // Search Input Capsule (matches Android 24pt glass search pill)
+                        // Search Input Capsule (matches Android FloatingSearchContent: spinner on left, always-tappable clear on right)
                         LeviorGlassCard(
                             glassEnabled: viewModel.config.glassEffectEnabled,
                             isDarkBackdrop: isDarkBackdrop,
                             cornerRadius: btnDim / 2
                         ) {
                             HStack(spacing: 6) {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true))
-                                    .padding(.leading, 8)
+                                if viewModel.isSearching {
+                                    ProgressView()
+                                        .scaleEffect(0.78)
+                                        .tint(LeviorPalette.accent(isDark: isDarkBackdrop))
+                                        .frame(width: 22, height: 22)
+                                        .padding(.leading, 8)
+                                } else {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 14.5, weight: .medium))
+                                        .foregroundStyle(LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true))
+                                        .frame(width: 22, height: 22)
+                                        .padding(.leading, 8)
+                                }
 
-                                TextField("搜索地点、经纬度或分享链接", text: Binding(
+                                TextField("搜索地点、地标或粘贴坐标", text: Binding(
                                     get: { viewModel.searchQuery },
                                     set: { viewModel.onSearchQueryChanged($0) }
                                 ))
@@ -313,23 +322,22 @@ struct MainMapScreen: View {
                                 .onChange(of: searchFocused) { focused in
                                     if focused {
                                         viewModel.isSearchPanelOpen = true
+                                        viewModel.previewPlace = nil
                                         viewModel.showLayerPicker = false
                                     }
                                 }
 
-                                if viewModel.isSearching {
-                                    ProgressView()
-                                        .scaleEffect(0.8)
-                                        .padding(.trailing, 6)
-                                } else if !viewModel.searchQuery.isEmpty || viewModel.isSearchPanelOpen {
+                                if !viewModel.searchQuery.isEmpty || viewModel.isSearchPanelOpen {
                                     Button {
-                                        viewModel.searchQuery = ""
-                                        viewModel.searchResults = []
-                                        searchFocused = false
-                                        viewModel.isSearchPanelOpen = false
+                                        if !viewModel.searchQuery.isEmpty {
+                                            viewModel.clearSearchInput()
+                                        } else {
+                                            searchFocused = false
+                                            viewModel.closeSearchPanel()
+                                        }
                                     } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .font(.system(size: 16))
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 13, weight: .semibold))
                                             .foregroundStyle(LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true))
                                             .frame(width: 32, height: 32)
                                             .contentShape(Rectangle())
@@ -398,10 +406,12 @@ struct MainMapScreen: View {
                                 results: viewModel.searchResults,
                                 recentSearches: viewModel.recentSearches,
                                 categories: quickCategories,
+                                isSearching: viewModel.isSearching,
+                                isEmptyResult: viewModel.searchEmptyHint,
                                 displaySystem: viewModel.config.displaySystem,
                                 hasEnhancedKey: viewModel.config.hasEnhancedSearchKey,
                                 isDarkBackdrop: isDarkBackdrop,
-                                maxHeight: isCompactSE ? 260 : 340,
+                                maxHeight: isCompactSE ? 276 : 356,
                                 onPickCategoryOrRecent: { q in
                                     searchFocused = false
                                     viewModel.submitSearch(q)
@@ -1199,6 +1209,8 @@ private struct SearchDropdownPanel: View {
     let results: [GeocodedPlace]
     let recentSearches: [String]
     let categories: [String]
+    let isSearching: Bool
+    let isEmptyResult: Bool
     let displaySystem: CoordinateSystem
     let hasEnhancedKey: Bool
     let isDarkBackdrop: Bool
@@ -1216,17 +1228,45 @@ private struct SearchDropdownPanel: View {
     }
 
     var body: some View {
-        if needsScroll {
-            ScrollView {
-                panelContent
+        let primaryInk = LeviorPalette.primaryInk(isDark: isDarkBackdrop)
+        let secondaryInk = LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true)
+        let accent = LeviorPalette.accent(isDark: isDarkBackdrop)
+        let hairline = LeviorPalette.hairline(isDark: isDarkBackdrop, glassHud: true)
+
+        VStack(alignment: .leading, spacing: 0) {
+            if needsScroll {
+                ScrollView {
+                    panelBody
+                }
+                .frame(maxHeight: maxHeight)
+            } else {
+                panelBody
             }
-            .frame(maxHeight: maxHeight)
-        } else {
-            panelContent
+
+            if !hasEnhancedKey {
+                Rectangle().fill(hairline).frame(height: 0.75)
+                Button(action: onOpenSettings) {
+                    HStack {
+                        Text("配置免费高德 / 天地图 Key 增强国内搜索")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(secondaryInk)
+                            .lineLimit(1)
+                        Spacer()
+                        Text("去配置")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(LeviorTapButtonStyle())
+            }
         }
+        .foregroundStyle(primaryInk)
     }
 
-    private var panelContent: some View {
+    private var panelBody: some View {
         let primaryInk = LeviorPalette.primaryInk(isDark: isDarkBackdrop)
         let secondaryInk = LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true)
         let accent = LeviorPalette.accent(isDark: isDarkBackdrop)
@@ -1236,18 +1276,18 @@ private struct SearchDropdownPanel: View {
         return VStack(alignment: .leading, spacing: 0) {
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         ForEach(categories, id: \.self) { cat in
                             Button(cat) {
                                 onPickCategoryOrRecent(cat)
                             }
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(primaryInk)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
                             .background(
                                 Capsule()
-                                    .fill(Color.white.opacity(isDarkBackdrop ? 0.08 : 0.42))
+                                    .fill(Color.white.opacity(isDarkBackdrop ? 0.08 : 0.36))
                                     .overlay(Capsule().strokeBorder(hairline, lineWidth: 1))
                             )
                             .buttonStyle(LeviorTapButtonStyle())
@@ -1261,14 +1301,14 @@ private struct SearchDropdownPanel: View {
                     Rectangle().fill(hairline).frame(height: 0.75)
                     HStack {
                         Text("最近搜索")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(secondaryInk)
                         Spacer()
                         Button("清空", action: onClearRecent)
-                            .font(.system(size: 11))
+                            .font(.system(size: 11.5))
                             .foregroundStyle(secondaryInk)
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 14)
                     .padding(.top, 8)
                     .padding(.bottom, 4)
 
@@ -1276,18 +1316,18 @@ private struct SearchDropdownPanel: View {
                         Button {
                             onPickCategoryOrRecent(item)
                         } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "clock")
-                                    .font(.system(size: 12))
+                            HStack(spacing: 10) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.system(size: 13))
                                     .foregroundStyle(secondaryInk)
                                 Text(item)
-                                    .font(.system(size: 13))
+                                    .font(.system(size: 13.5))
                                     .foregroundStyle(primaryInk)
                                     .lineLimit(1)
                                 Spacer()
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(LeviorTapButtonStyle())
@@ -1298,23 +1338,31 @@ private struct SearchDropdownPanel: View {
                     Button {
                         onPickResult(item)
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "mappin.circle.fill")
-                                .foregroundStyle(accent)
-                                .font(.system(size: 16))
+                        HStack(spacing: 10) {
+                            // Android 30pt soft-Cobalt circular pin badge
+                            ZStack {
+                                Circle()
+                                    .fill(accentSoft)
+                                    .frame(width: 30, height: 30)
+                                Image(systemName: "mappin")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(accent)
+                            }
+
                             VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 5) {
+                                HStack(spacing: 6) {
                                     Text(item.name)
                                         .font(.system(size: 14, weight: .medium))
                                         .foregroundStyle(primaryInk)
                                         .lineLimit(1)
                                     if !item.category.isEmpty {
                                         Text(item.category)
-                                            .font(.system(size: 10, weight: .semibold))
+                                            .font(.system(size: 10.5, weight: .semibold))
                                             .foregroundStyle(accent)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(Capsule().fill(accentSoft))
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 5.5)
+                                            .padding(.vertical, 1.5)
+                                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(accentSoft))
                                     }
                                 }
                                 Text(item.address.isEmpty ? item.point.toSystem(displaySystem).formatTabular(5) : item.address)
@@ -1322,44 +1370,40 @@ private struct SearchDropdownPanel: View {
                                     .foregroundStyle(secondaryInk)
                                     .lineLimit(1)
                             }
-                            Spacer(minLength: 4)
+
+                            Spacer(minLength: 6)
+
                             if let dist = item.distanceMeters {
                                 Text(MapViewModel.formatDistance(dist))
-                                    .font(.system(size: 11, design: .monospaced))
+                                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                                     .foregroundStyle(secondaryInk)
+                                    .lineLimit(1)
                             }
                         }
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
+                        .padding(.vertical, 10)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(LeviorTapButtonStyle())
-                    Rectangle().fill(hairline).frame(height: 0.75).padding(.leading, 36)
+                    Rectangle().fill(hairline).frame(height: 0.75)
                 }
-            } else {
-                Text("输入地名搜索，或直接粘贴经纬度 / 分享链接")
-                    .font(.system(size: 12))
+            } else if isSearching {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .scaleEffect(0.75)
+                        .tint(accent)
+                    Text("正在搜索匹配地点...")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(secondaryInk)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
+            } else if isEmptyResult {
+                Text("未找到匹配地点，试试更完整的地名或直接粘贴坐标")
+                    .font(.system(size: 12.5))
                     .foregroundStyle(secondaryInk)
-                    .padding(14)
-            }
-
-            if !hasEnhancedKey {
-                Rectangle().fill(hairline).frame(height: 0.75)
-                Button(action: onOpenSettings) {
-                    HStack {
-                        Text("配置免费高德 / 天地图 Key 增强精细 POI 检索")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(secondaryInk)
-                            .lineLimit(1)
-                        Spacer()
-                        Text("去配置")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(accent)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                }
-                .buttonStyle(LeviorTapButtonStyle())
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 15)
             }
         }
     }

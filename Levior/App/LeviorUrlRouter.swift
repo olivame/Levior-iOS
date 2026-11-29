@@ -44,7 +44,8 @@ enum LeviorUrlRouter {
             let action = (items["action"] ?? "home").lowercased()
             let snapName = items["snap"]
             let delayMs = Int(items["delay"] ?? "900") ?? 900
-            runQaAction(action, snapName: snapName, delayMs: delayMs, viewModel: viewModel)
+            let queryParam = items["q"]
+            runQaAction(action, snapName: snapName, delayMs: delayMs, queryParam: queryParam, viewModel: viewModel)
         default:
             break
         }
@@ -54,6 +55,7 @@ enum LeviorUrlRouter {
         _ action: String,
         snapName: String?,
         delayMs: Int,
+        queryParam: String?,
         viewModel: MapViewModel
     ) {
         func resetOverlays() {
@@ -103,7 +105,11 @@ enum LeviorUrlRouter {
         case "search":
             resetOverlays()
             viewModel.isSearchPanelOpen = true
-            viewModel.submitSearch("天安门")
+            viewModel.submitSearch(queryParam ?? "天安门")
+        case "search_empty":
+            resetOverlays()
+            viewModel.clearSearchInput()
+            viewModel.isSearchPanelOpen = true
         case "preview":
             resetOverlays()
             let sample = viewModel.searchResults.first ?? GeocodedPlace(

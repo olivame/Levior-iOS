@@ -2,20 +2,74 @@ import Foundation
 import MapKit
 import CoreLocation
 
+/// China-Direct-First multi-engine geocoding & reverse-geocoding pipeline (1:1 port of Android `CompositeGeocodingService`):
+/// 0. 0ms local coordinate & shared-map-link parser.
+/// 1. AMap Web API (`inputtips` for live suggest, `place/text` for full search) / Tianditu API when user configures a free Key.
+/// 2. Key-Free Mainland China Direct parallel stack (zero VPN required):
+///    - Apple MKLocalSearch (AutoNavi-backed in Mainland China, bounded + broad fallback)
+///    - Photon (photon.komoot.io) for China-direct free search & BigDataCloud for zh-CN reverse geocode
+///    - Fast-capped (3.0s) parallel Nominatim + ArcGIS World GeocodeServer (`langCode=ZH`) boost
+///    - 0ms ChinaOfflineGazetteer fallback
 final class GeocodingClient {
     static let shared = GeocodingClient()
 
     private let session: URLSession = {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 8
-        cfg.timeoutIntervalForResource = 12
+        cfg.timeoutIntervalForRequest = 6
+        cfg.timeoutIntervalForResource = 10
         cfg.httpAdditionalHeaders = [
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_3_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+            "User-Agent": "Levior-iOS/1.0 (https://github.com/olivame/Levior-iOS)",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
         ]
         return URLSession(configuration: cfg)
     }()
 
-    // MARK: - Search & Suggest
+    private let fastOverseasSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 3.0
+        cfg.timeoutIntervalForResource = 3.2
+        cfg.httpAdditionalHeaders = [
+            "User-Agent": "Levior-iOS/1.0 (https://github.com/olivame/Levior-iOS)",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
+        ]
+        return URLSession(configuration: cfg)
+    }()
+
+    // MARK: - Live Autocomplete Suggest (typing) & Full Search (submit)
+
+    func suggest(
+        query: String,
+        biasCenter: GeoPoint,
+        amapKey: String,
+        tiandituToken: String
+    ) async -> [GeocodedPlace] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+
+        if let direct = parseLocalCoordinate(q, biasCenter: biasCenter) {
+            return [direct]
+        }
+
+        if looksLikeShareText(q), let shared = await resolveShareText(q, biasCenter: biasCenter) {
+            return [shared]
+        }
+
+        let cleanAmap = amapKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanAmap.isEmpty {
+            let tips = await searchAmapInputTips(query: q, biasCenter: biasCenter, apiKey: cleanAmap)
+            if !tips.isEmpty { return tips }
+            let poi = await searchAmapText(query: q, biasCenter: biasCenter, apiKey: cleanAmap)
+            if !poi.isEmpty { return poi }
+        }
+
+        let cleanTdt = tiandituToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanTdt.isEmpty {
+            let tdt = await searchTianditu(query: q, biasCenter: biasCenter, token: cleanTdt)
+            if !tdt.isEmpty { return tdt }
+        }
+
+        return await searchChinaFirstFree(query: q, biasCenter: biasCenter)
+    }
 
     func search(
         query: String,
@@ -26,52 +80,111 @@ final class GeocodingClient {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
 
-        var results: [GeocodedPlace] = []
-
-        // 1. Direct coordinate input
-        if let parsed = CoordinateParser.parse(q, system: .wgs84) {
-            results.append(
-                GeocodedPlace(
-                    id: "coord_\(parsed.latitude)_\(parsed.longitude)",
-                    name: "坐标 \(parsed.formatTabular(5))",
-                    address: "WGS-84 经纬度直达",
-                    category: "坐标",
-                    point: parsed,
-                    distanceMeters: CoordinateConverter.distanceMeters(biasCenter, parsed),
-                    source: "坐标解析"
-                )
-            )
+        if let direct = parseLocalCoordinate(q, biasCenter: biasCenter) {
+            return [direct]
         }
 
-        // 2. Shared map short-link input pasted directly into search bar
         if looksLikeShareText(q), let shared = await resolveShareText(q, biasCenter: biasCenter) {
-            results.append(shared)
+            return [shared]
         }
 
-        // 3. AMap Web Service Key (high-precision China POI)
         let cleanAmap = amapKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanAmap.isEmpty {
-            let amapList = await searchAmap(query: q, biasCenter: biasCenter, apiKey: cleanAmap)
-            if !amapList.isEmpty {
-                return results + amapList
-            }
+            let amapList = await searchAmapText(query: q, biasCenter: biasCenter, apiKey: cleanAmap)
+            if !amapList.isEmpty { return amapList }
+            let tips = await searchAmapInputTips(query: q, biasCenter: biasCenter, apiKey: cleanAmap)
+            if !tips.isEmpty { return tips }
         }
 
-        // 4. Tianditu Token
         let cleanTdt = tiandituToken.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanTdt.isEmpty {
             let tdtList = await searchTianditu(query: q, biasCenter: biasCenter, token: cleanTdt)
-            if !tdtList.isEmpty {
-                return results + tdtList
-            }
+            if !tdtList.isEmpty { return tdtList }
         }
 
-        // 5. Key-free native MKLocalSearch (AutoNavi-backed in Mainland China, auto GCJ-02 -> WGS-84)
-        let mkList = await searchMapKit(query: q, biasCenter: biasCenter)
-        return results + mkList
+        return await searchChinaFirstFree(query: q, biasCenter: biasCenter)
     }
 
-    private func searchAmap(query: String, biasCenter: GeoPoint, apiKey: String) async -> [GeocodedPlace] {
+    private func parseLocalCoordinate(_ input: String, biasCenter: GeoPoint) -> GeocodedPlace? {
+        guard let parsed = CoordinateParser.parse(input, system: .wgs84) else { return nil }
+        return GeocodedPlace(
+            id: "coord_\(parsed.latitude)_\(parsed.longitude)",
+            name: "坐标直达",
+            address: parsed.formatTabular(5),
+            category: "经纬度",
+            point: parsed,
+            distanceMeters: CoordinateConverter.distanceMeters(biasCenter, parsed),
+            source: "本地解析"
+        )
+    }
+
+    // MARK: - Key-Free Mainland China Parallel Multi-Engine Pipeline
+
+    private func searchChinaFirstFree(query: String, biasCenter: GeoPoint) async -> [GeocodedPlace] {
+        let offline = ChinaOfflineGazetteer.match(query: query, biasCenter: biasCenter)
+
+        async let mkTask = searchMapKit(query: query, biasCenter: biasCenter)
+        async let photonTask = searchPhoton(query: query, biasCenter: biasCenter)
+        async let arcgisTask = searchArcGis(query: query, biasCenter: biasCenter)
+        async let nomTask = searchNominatim(query: query, biasCenter: biasCenter)
+
+        let mkResults = await mkTask
+        // Fast path: if AutoNavi-backed MKLocalSearch already returns rich local POIs (>= 5), return fast!
+        if mkResults.count >= 5 {
+            let merged = deduplicateAndRank(mkResults + offline, query: query, biasCenter: biasCenter)
+            return Array(merged.prefix(12))
+        }
+
+        let (photonResults, arcgisResults, nomResults) = await (photonTask, arcgisTask, nomTask)
+        var merged: [GeocodedPlace] = []
+        merged.append(contentsOf: mkResults)
+        merged.append(contentsOf: photonResults)
+        merged.append(contentsOf: arcgisResults)
+        merged.append(contentsOf: nomResults)
+        merged.append(contentsOf: offline)
+
+        return Array(deduplicateAndRank(merged, query: query, biasCenter: biasCenter).prefix(12))
+    }
+
+    // MARK: - AMap Web Service (InputTips + Place Text)
+
+    private func searchAmapInputTips(query: String, biasCenter: GeoPoint, apiKey: String) async -> [GeocodedPlace] {
+        let gcjCenter = biasCenter.toSystem(.gcj02)
+        var comps = URLComponents(string: "https://restapi.amap.com/v3/assistant/inputtips")
+        comps?.queryItems = [
+            URLQueryItem(name: "key", value: apiKey),
+            URLQueryItem(name: "keywords", value: query),
+            URLQueryItem(name: "datatype", value: "poi"),
+            URLQueryItem(name: "location", value: String(format: "%.6f,%.6f", gcjCenter.longitude, gcjCenter.latitude))
+        ]
+        guard let url = comps?.url,
+              let (data, _) = try? await session.data(from: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (root["status"] as? String) == "1",
+              let tips = root["tips"] as? [[String: Any]] else {
+            return []
+        }
+
+        return tips.compactMap { item in
+            guard let name = item["name"] as? String, !name.isEmpty,
+                  let locStr = item["location"] as? String,
+                  let wgs = Self.parseAmapLocation(locStr) else { return nil }
+            let district = (item["district"] as? String) ?? ""
+            let addr = (item["address"] as? String) ?? ""
+            let fullAddr = [district, addr].filter { !$0.isEmpty }.joined(separator: " · ")
+            return GeocodedPlace(
+                id: (item["id"] as? String) ?? UUID().uuidString,
+                name: name,
+                address: fullAddr,
+                category: Self.inferCategoryFromName(name, fallback: "地点"),
+                point: wgs,
+                distanceMeters: CoordinateConverter.distanceMeters(biasCenter, wgs),
+                source: "高德"
+            )
+        }
+    }
+
+    private func searchAmapText(query: String, biasCenter: GeoPoint, apiKey: String) async -> [GeocodedPlace] {
         let gcjCenter = biasCenter.toSystem(.gcj02)
         var comps = URLComponents(string: "https://restapi.amap.com/v3/place/text")
         comps?.queryItems = [
@@ -85,38 +198,51 @@ final class GeocodingClient {
         guard let url = comps?.url,
               let (data, _) = try? await session.data(from: url),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (root["status"] as? String) == "1",
               let pois = root["pois"] as? [[String: Any]] else {
             return []
         }
 
         return pois.compactMap { item in
             guard let name = item["name"] as? String, !name.isEmpty,
-                  let locStr = item["location"] as? String else { return nil }
-            let parts = locStr.split(separator: ",")
-            guard parts.count == 2,
-                  let lon = Double(parts[0]),
-                  let lat = Double(parts[1]) else { return nil }
-            let wgs = GeoPoint(latitude: lat, longitude: lon, system: .gcj02).toWgs84()
-            let addr = (item["address"] as? String) ?? ((item["pname"] as? String) ?? "")
+                  let locStr = item["location"] as? String,
+                  let wgs = Self.parseAmapLocation(locStr) else { return nil }
+            let city = (item["cityname"] as? String) ?? ""
+            let ad = (item["adname"] as? String) ?? ""
+            let addr = (item["address"] as? String) ?? ""
+            let district = Array(NSOrderedSet(array: [city, ad].filter { !$0.isEmpty }))
+                .compactMap { $0 as? String }
+                .joined()
+            let fullAddr = [district, addr].filter { !$0.isEmpty }.joined(separator: " · ")
             let typeRaw = (item["type"] as? String) ?? ""
-            let cat = typeRaw.split(separator: ";").last.map(String.init) ?? ""
+            let cat = typeRaw.split(separator: ";").last.map(String.init) ?? Self.inferCategoryFromName(name, fallback: "")
             return GeocodedPlace(
                 id: (item["id"] as? String) ?? UUID().uuidString,
                 name: name,
-                address: addr,
+                address: fullAddr,
                 category: cat,
                 point: wgs,
                 distanceMeters: CoordinateConverter.distanceMeters(biasCenter, wgs),
-                source: "高德搜索"
+                source: "高德"
             )
         }
     }
 
+    // MARK: - Tianditu Official REST API (Viewport-biased + Nationwide Fallback)
+
     private func searchTianditu(query: String, biasCenter: GeoPoint, token: String) async -> [GeocodedPlace] {
+        let c = biasCenter.toWgs84()
+        let localBound = String(format: "%.4f,%.4f,%.4f,%.4f", c.longitude - 1.5, c.latitude - 1.5, c.longitude + 1.5, c.latitude + 1.5)
+        let local = await queryTianditu(query: query, mapBound: localBound, biasCenter: biasCenter, token: token)
+        if !local.isEmpty { return local }
+        return await queryTianditu(query: query, mapBound: "73.0,18.0,135.0,54.0", biasCenter: biasCenter, token: token)
+    }
+
+    private func queryTianditu(query: String, mapBound: String, biasCenter: GeoPoint, token: String) async -> [GeocodedPlace] {
         let postObj: [String: Any] = [
             "keyWord": query,
             "level": "12",
-            "mapBound": "73.0,18.0,135.0,54.0",
+            "mapBound": mapBound,
             "queryType": "1",
             "start": "0",
             "count": "12"
@@ -137,17 +263,21 @@ final class GeocodingClient {
         }
 
         return pois.compactMap { item in
-            guard let name = item["name"] as? String,
+            guard let name = item["name"] as? String, !name.isEmpty,
                   let lonlat = item["lonlat"] as? String else { return nil }
             let parts = lonlat.replacingOccurrences(of: " ", with: ",").split(separator: ",")
             guard parts.count >= 2,
                   let lon = Double(parts[0]),
                   let lat = Double(parts[1]) else { return nil }
             let wgs = GeoPoint(latitude: lat, longitude: lon, system: .wgs84)
+            guard wgs.isValid else { return nil }
+            let district = (item["county"] as? String) ?? ""
+            let addr = (item["address"] as? String) ?? ""
+            let fullAddr = [district, addr].filter { !$0.isEmpty }.joined(separator: " · ")
             return GeocodedPlace(
                 name: name,
-                address: (item["address"] as? String) ?? "",
-                category: "天地图",
+                address: fullAddr,
+                category: (item["typeName"] as? String) ?? Self.inferCategoryFromName(name, fallback: "天地图"),
                 point: wgs,
                 distanceMeters: CoordinateConverter.distanceMeters(biasCenter, wgs),
                 source: "天地图"
@@ -155,17 +285,31 @@ final class GeocodingClient {
         }
     }
 
+    // MARK: - Apple MKLocalSearch (AutoNavi CN Data, Local + Cross-City Broad Fallback)
+
     private func searchMapKit(query: String, biasCenter: GeoPoint) async -> [GeocodedPlace] {
+        let localItems = await runMapKitSearch(query: query, biasCenter: biasCenter, boundedMeters: 50_000)
+        if localItems.count >= 4 {
+            return localItems
+        }
+        // Broad fallback so cross-city searches (e.g. searching "外滩" while map is in Beijing) work cleanly
+        let broadItems = await runMapKitSearch(query: query, biasCenter: biasCenter, boundedMeters: nil)
+        return localItems + broadItems
+    }
+
+    private func runMapKitSearch(query: String, biasCenter: GeoPoint, boundedMeters: Double?) async -> [GeocodedPlace] {
         let req = MKLocalSearch.Request()
         req.naturalLanguageQuery = query
-        let biasForMapKit = CoordinateConverter.isOutOfChina(lat: biasCenter.latitude, lon: biasCenter.longitude)
-            ? biasCenter
-            : biasCenter.toSystem(.gcj02)
-        req.region = MKCoordinateRegion(
-            center: biasForMapKit.clCoordinate,
-            latitudinalMeters: 50_000,
-            longitudinalMeters: 50_000
-        )
+        if let meters = boundedMeters {
+            let biasForMapKit = CoordinateConverter.isOutOfChina(lat: biasCenter.latitude, lon: biasCenter.longitude)
+                ? biasCenter
+                : biasCenter.toSystem(.gcj02)
+            req.region = MKCoordinateRegion(
+                center: biasForMapKit.clCoordinate,
+                latitudinalMeters: meters,
+                longitudinalMeters: meters
+            )
+        }
         let search = MKLocalSearch(request: req)
         guard let resp = try? await search.start() else { return [] }
         return resp.mapItems.compactMap { item in
@@ -175,23 +319,273 @@ final class GeocodingClient {
                 ? .wgs84
                 : .gcj02
             let wgs = GeoPoint(latitude: coord.latitude, longitude: coord.longitude, system: sys).toWgs84()
+            guard wgs.isValid else { return nil }
             let title = item.name ?? item.placemark.name ?? "未知地点"
-            let addrParts = [
+            let rawParts = [
                 item.placemark.locality,
                 item.placemark.subLocality,
                 item.placemark.thoroughfare,
                 item.placemark.subThoroughfare
-            ].compactMap { $0 }.joined()
+            ].compactMap { $0 }.filter { !$0.isEmpty && $0 != title }
+            var uniqueParts: [String] = []
+            for p in rawParts where !uniqueParts.contains(p) { uniqueParts.append(p) }
+            let cleanAddr = uniqueParts.joined(separator: " · ")
+            let mappedCat = Self.mapApplePoiCategory(item.pointOfInterestCategory)
             return GeocodedPlace(
                 name: title,
-                address: addrParts,
-                category: item.pointOfInterestCategory?.rawValue
-                    .replacingOccurrences(of: "MKPOICategory", with: "") ?? "",
+                address: cleanAddr,
+                category: Self.inferCategoryFromName(title, fallback: mappedCat),
                 point: wgs,
                 distanceMeters: CoordinateConverter.distanceMeters(biasCenter, wgs),
-                source: "免密搜索"
+                source: "系统地图"
             )
         }
+    }
+
+    // MARK: - China-Direct Free Fallbacks (Photon + Fast-Capped ArcGIS & Nominatim)
+
+    private func searchPhoton(query: String, biasCenter: GeoPoint) async -> [GeocodedPlace] {
+        let c = biasCenter.toWgs84()
+        var comps = URLComponents(string: "https://photon.komoot.io/api/")
+        comps?.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "limit", value: "10"),
+            URLQueryItem(name: "lat", value: String(format: "%.5f", c.latitude)),
+            URLQueryItem(name: "lon", value: String(format: "%.5f", c.longitude)),
+            URLQueryItem(name: "location_bias_scale", value: "0.25")
+        ]
+        guard let url = comps?.url,
+              let (data, resp) = try? await session.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let features = root["features"] as? [[String: Any]] else {
+            return []
+        }
+
+        return features.compactMap { elem in
+            guard let geom = elem["geometry"] as? [String: Any],
+                  let coords = geom["coordinates"] as? [NSNumber], coords.count >= 2,
+                  let props = elem["properties"] as? [String: Any] else { return nil }
+            let lon = coords[0].doubleValue
+            let lat = coords[1].doubleValue
+            let wgs = GeoPoint(latitude: lat, longitude: lon, system: .wgs84)
+            guard wgs.isValid else { return nil }
+
+            let name = ((props["name"] as? String) ?? (props["street"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return nil }
+
+            let rawParts = [
+                props["state"] as? String,
+                props["county"] as? String,
+                props["city"] as? String,
+                props["district"] as? String,
+                props["street"] as? String
+            ].compactMap { $0 }.filter { !$0.isEmpty && $0 != name }
+            var unique: [String] = []
+            for p in rawParts where !unique.contains(p) { unique.append(p) }
+
+            let osmCat = Self.mapOsmCategory(
+                key: (props["osm_key"] as? String) ?? "",
+                value: (props["osm_value"] as? String) ?? ""
+            )
+            return GeocodedPlace(
+                name: name,
+                address: unique.joined(separator: " · "),
+                category: Self.inferCategoryFromName(name, fallback: osmCat),
+                point: wgs,
+                distanceMeters: CoordinateConverter.distanceMeters(biasCenter, wgs),
+                source: "基础搜索"
+            )
+        }
+    }
+
+    private func searchArcGis(query: String, biasCenter: GeoPoint) async -> [GeocodedPlace] {
+        let c = biasCenter.toWgs84()
+        var comps = URLComponents(string: "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates")
+        comps?.queryItems = [
+            URLQueryItem(name: "SingleLine", value: query),
+            URLQueryItem(name: "outFields", value: "PlaceName,Place_addr,Type,City,Subregion"),
+            URLQueryItem(name: "maxLocations", value: "6"),
+            URLQueryItem(name: "langCode", value: "ZH"),
+            URLQueryItem(name: "f", value: "pjson"),
+            URLQueryItem(name: "location", value: String(format: "%.5f,%.5f", c.longitude, c.latitude))
+        ]
+        guard let url = comps?.url,
+              let (data, resp) = try? await fastOverseasSession.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let candidates = root["candidates"] as? [[String: Any]] else {
+            return []
+        }
+
+        return candidates.compactMap { obj in
+            guard let loc = obj["location"] as? [String: Any],
+                  let lat = (loc["y"] as? NSNumber)?.doubleValue,
+                  let lon = (loc["x"] as? NSNumber)?.doubleValue else { return nil }
+            let wgs = GeoPoint(latitude: lat, longitude: lon, system: .wgs84)
+            guard wgs.isValid else { return nil }
+            let attrs = obj["attributes"] as? [String: Any]
+            let addr = (obj["address"] as? String) ?? ""
+            let placeName = ((attrs?["PlaceName"] as? String) ?? "").isEmpty ? addr : ((attrs?["PlaceName"] as? String) ?? "")
+            guard !placeName.isEmpty else { return nil }
+            let placeAddr = (attrs?["Place_addr"] as? String) ?? ""
+            let city = (attrs?["City"] as? String) ?? ""
+            let sub = (attrs?["Subregion"] as? String) ?? ""
+            let cleanAddr = !placeAddr.isEmpty ? placeAddr : [city, sub, addr].filter { !$0.isEmpty && $0 != placeName }.joined(separator: " · ")
+            let arcCat = Self.mapArcGisCategory((attrs?["Type"] as? String) ?? "")
+            return GeocodedPlace(
+                name: placeName,
+                address: cleanAddr,
+                category: Self.inferCategoryFromName(placeName, fallback: arcCat),
+                point: wgs,
+                distanceMeters: CoordinateConverter.distanceMeters(biasCenter, wgs),
+                source: "基础搜索"
+            )
+        }
+    }
+
+    private func searchNominatim(query: String, biasCenter: GeoPoint) async -> [GeocodedPlace] {
+        let c = biasCenter.toWgs84()
+        let span = 0.35
+        let box = String(format: "%.4f,%.4f,%.4f,%.4f", c.longitude - span, c.latitude + span, c.longitude + span, c.latitude - span)
+        var comps = URLComponents(string: "https://nominatim.openstreetmap.org/search")
+        comps?.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "format", value: "jsonv2"),
+            URLQueryItem(name: "limit", value: "8"),
+            URLQueryItem(name: "addressdetails", value: "1"),
+            URLQueryItem(name: "accept-language", value: "zh-CN"),
+            URLQueryItem(name: "viewbox", value: box)
+        ]
+        guard let url = comps?.url,
+              let (data, resp) = try? await fastOverseasSession.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+
+        return items.compactMap { obj in
+            guard let latStr = obj["lat"] as? String, let lat = Double(latStr),
+                  let lonStr = obj["lon"] as? String, let lon = Double(lonStr) else { return nil }
+            let wgs = GeoPoint(latitude: lat, longitude: lon, system: .wgs84)
+            guard wgs.isValid else { return nil }
+            let display = (obj["display_name"] as? String) ?? ""
+            let rawName = (obj["name"] as? String) ?? ""
+            let name = rawName.isEmpty ? (display.split(separator: ",").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? "") : rawName
+            guard !name.isEmpty else { return nil }
+            let addrObj = obj["address"] as? [String: Any]
+            let city = (addrObj?["city"] as? String) ?? (addrObj?["state"] as? String) ?? ""
+            let district = (addrObj?["city_district"] as? String) ?? (addrObj?["county"] as? String) ?? (addrObj?["suburb"] as? String) ?? ""
+            let road = (addrObj?["road"] as? String) ?? ""
+            let parts = [city, district, road].filter { !$0.isEmpty && $0 != name }
+            let cleanAddr = parts.isEmpty ? display : parts.joined(separator: " · ")
+            let osmCat = Self.mapOsmCategory(
+                key: (obj["category"] as? String) ?? "",
+                value: (obj["type"] as? String) ?? ""
+            )
+            return GeocodedPlace(
+                name: name,
+                address: cleanAddr,
+                category: Self.inferCategoryFromName(name, fallback: osmCat),
+                point: wgs,
+                distanceMeters: CoordinateConverter.distanceMeters(biasCenter, wgs),
+                source: "OSM"
+            )
+        }
+    }
+
+    // MARK: - Deduplication, Ranking & Category Normalization
+
+    private func deduplicateAndRank(_ items: [GeocodedPlace], query: String, biasCenter: GeoPoint) -> [GeocodedPlace] {
+        let qLower = query.lowercased()
+        let sorted = items.sorted { a, b in
+            let aExact = a.name.lowercased().contains(qLower)
+            let bExact = b.name.lowercased().contains(qLower)
+            if aExact != bExact { return aExact }
+            return (a.distanceMeters ?? .greatestFiniteMagnitude) < (b.distanceMeters ?? .greatestFiniteMagnitude)
+        }
+
+        var result: [GeocodedPlace] = []
+        for candidate in sorted {
+            let isDup = result.contains { existing in
+                existing.name.caseInsensitiveCompare(candidate.name) == .orderedSame &&
+                CoordinateConverter.distanceMeters(existing.point, candidate.point) < 120.0
+            }
+            if !isDup {
+                result.append(candidate)
+            }
+        }
+        return result
+    }
+
+    private static func parseAmapLocation(_ locStr: String) -> GeoPoint? {
+        let parts = locStr.split(separator: ",")
+        guard parts.count == 2,
+              let lon = Double(parts[0].trimmingCharacters(in: .whitespaces)),
+              let lat = Double(parts[1].trimmingCharacters(in: .whitespaces)) else { return nil }
+        let gcj = GeoPoint(latitude: lat, longitude: lon, system: .gcj02)
+        return gcj.isValid ? gcj.toWgs84() : nil
+    }
+
+    private static func inferCategoryFromName(_ name: String, fallback: String) -> String {
+        if name.contains("地铁") { return "地铁站" }
+        if name.contains("火车站") || name.contains("高铁") { return "火车站" }
+        if name.contains("机场") { return "机场" }
+        if name.contains("公园") { return "公园" }
+        if name.contains("医院") { return "医院" }
+        if name.contains("广场") || name.contains("商场") || name.contains("购物") { return "商场" }
+        if name.contains("大学") || name.contains("学院") { return "院校" }
+        return fallback
+    }
+
+    private static func mapApplePoiCategory(_ cat: MKPointOfInterestCategory?) -> String {
+        guard let cat else { return "" }
+        switch cat {
+        case .publicTransport: return "地铁/车站"
+        case .airport: return "机场"
+        case .park, .nationalPark: return "公园"
+        case .hospital, .pharmacy: return "医院"
+        case .store: return "商场"
+        case .university, .school: return "院校"
+        case .hotel: return "酒店"
+        case .restaurant, .cafe, .bakery, .foodMarket: return "餐饮"
+        case .museum, .theater, .amusementPark, .zoo, .aquarium: return "景点"
+        case .bank, .atm: return "银行"
+        case .gasStation, .evCharger, .parking: return "交通"
+        default:
+            let raw = cat.rawValue.lowercased()
+            if raw.contains("landmark") { return "地标" }
+            return ""
+        }
+    }
+
+    private static func mapOsmCategory(key: String, value: String) -> String {
+        switch value {
+        case "station", "subway_entrance", "halt", "tram_stop": return "地铁/车站"
+        case "mall", "supermarket", "department_store": return "商场"
+        case "park", "garden", "nature_reserve": return "公园"
+        case "hospital", "clinic": return "医疗"
+        case "university", "school", "college": return "院校"
+        case "hotel", "hostel": return "酒店"
+        case "restaurant", "cafe", "fast_food": return "餐饮"
+        default:
+            if key == "highway" { return "道路" }
+            if key == "place" { return "地名" }
+            return ""
+        }
+    }
+
+    private static func mapArcGisCategory(_ type: String) -> String {
+        let t = type.lowercased()
+        if t.contains("metro") || t.contains("subway") { return "地铁站" }
+        if t.contains("train") || t.contains("rail") { return "火车站" }
+        if t.contains("mall") || t.contains("shop") { return "商场" }
+        if t.contains("hospital") || t.contains("medical") { return "医院" }
+        if t.contains("university") || t.contains("college") || t.contains("school") { return "院校" }
+        if t.contains("park") { return "公园" }
+        if t.contains("hotel") { return "酒店" }
+        return ""
     }
 
     // MARK: - Reverse Geocode & Key Validation
@@ -205,35 +599,73 @@ final class GeocodingClient {
             comps?.queryItems = [
                 URLQueryItem(name: "key", value: cleanAmap),
                 URLQueryItem(name: "location", value: String(format: "%.6f,%.6f", gcj.longitude, gcj.latitude)),
-                URLQueryItem(name: "extensions", value: "base")
+                URLQueryItem(name: "extensions", value: "all"),
+                URLQueryItem(name: "radius", value: "300")
             ]
             if let url = comps?.url,
                let (data, _) = try? await session.data(from: url),
                let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let regeo = root["regeocode"] as? [String: Any],
-               let formatted = regeo["formatted_address"] as? String, !formatted.isEmpty {
-                return (formatted, formatted)
+               (root["status"] as? String) == "1",
+               let regeo = root["regeocode"] as? [String: Any] {
+                let formatted = (regeo["formatted_address"] as? String) ?? ""
+                let pois = regeo["pois"] as? [[String: Any]]
+                let topPoi = (pois?.first?["name"] as? String) ?? ""
+                let comp = regeo["addressComponent"] as? [String: Any]
+                let township = (comp?["township"] as? String) ?? ""
+                let title = !topPoi.isEmpty ? topPoi : (!township.isEmpty ? township : formatted)
+                if !title.isEmpty {
+                    return (title, formatted.isEmpty ? title : formatted)
+                }
             }
         }
 
+        // Apple CLGeocoder (AutoNavi-backed in Mainland China)
         let geocoder = CLGeocoder()
         let queryCoord: GeoPoint = CoordinateConverter.isOutOfChina(lat: wgs.latitude, lon: wgs.longitude)
             ? wgs
             : wgs.toSystem(.gcj02)
         let loc = CLLocation(latitude: queryCoord.latitude, longitude: queryCoord.longitude)
-        guard let pm = try? await geocoder.reverseGeocodeLocation(loc).first else { return nil }
-        let name = pm.name ?? pm.thoroughfare ?? pm.subLocality ?? pm.locality ?? "地图落点"
-        let addr = [pm.administrativeArea, pm.locality, pm.subLocality, pm.thoroughfare]
-            .compactMap { $0 }
-            .joined()
-        return (name, addr)
+        if let pm = try? await geocoder.reverseGeocodeLocation(loc).first {
+            let name = pm.name ?? pm.thoroughfare ?? pm.subLocality ?? pm.locality ?? "地图落点"
+            let addr = [pm.administrativeArea, pm.locality, pm.subLocality, pm.thoroughfare]
+                .compactMap { $0 }
+                .joined(separator: " · ")
+            return (name, addr)
+        }
+
+        // BigDataCloud zh-CN direct fallback
+        var bdc = URLComponents(string: "https://api.bigdatacloud.net/data/reverse-geocode-client")
+        bdc?.queryItems = [
+            URLQueryItem(name: "latitude", value: String(format: "%.6f", wgs.latitude)),
+            URLQueryItem(name: "longitude", value: String(format: "%.6f", wgs.longitude)),
+            URLQueryItem(name: "localityLanguage", value: "zh")
+        ]
+        if let url = bdc?.url,
+           let (data, _) = try? await session.data(from: url),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let prov = (root["principalSubdivision"] as? String) ?? ""
+            let city = (root["city"] as? String) ?? ""
+            let locality = (root["locality"] as? String) ?? ""
+            let title = [locality, city, prov].first(where: { !$0.isEmpty }) ?? ""
+            if !title.isEmpty {
+                let parts = [prov, city, locality].filter { !$0.isEmpty }
+                var uniq: [String] = []
+                for p in parts where !uniq.contains(p) { uniq.append(p) }
+                return (title, uniq.joined(separator: " · "))
+            }
+        }
+        return nil
     }
 
     func validateAmapWebKey(_ apiKey: String) async -> (valid: Bool, message: String) {
-        var comps = URLComponents(string: "https://restapi.amap.com/v3/geocode/regeo")
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return (false, "请先粘贴高德 Web 服务 Key")
+        }
+        var comps = URLComponents(string: "https://restapi.amap.com/v3/assistant/inputtips")
         comps?.queryItems = [
-            URLQueryItem(name: "key", value: apiKey.trimmingCharacters(in: .whitespacesAndNewlines)),
-            URLQueryItem(name: "location", value: "116.397499,39.908722")
+            URLQueryItem(name: "key", value: trimmed),
+            URLQueryItem(name: "keywords", value: "天安门")
         ]
         guard let url = comps?.url else { return (false, "无效请求地址") }
         do {
@@ -243,11 +675,15 @@ final class GeocodingClient {
             }
             let status = (json["status"] as? String) ?? "0"
             if status == "1" {
-                return (true, "高德 Web 服务 Key 校验通过")
+                return (true, "校验通过，已启用高德高精度搜索")
             }
             let info = (json["info"] as? String) ?? "未知错误"
-            if info.contains("USERKEY_PLAT_NOMATCH") {
-                return (false, "Key 平台类型不匹配：请在控制台创建「Web服务」Key（非 iOS SDK Key）")
+            let infocode = (json["infocode"] as? String) ?? ""
+            if info.contains("USERKEY_PLAT_NOMATCH") || infocode == "10009" {
+                return (false, "Key 平台类型不匹配：请在控制台新建「Web服务」类型 Key（非 iOS SDK Key）")
+            }
+            if info.contains("INVALID_USER_KEY") || infocode == "10001" {
+                return (false, "Key 无效，请检查是否复制完整")
             }
             return (false, "校验未通过：\(info)")
         } catch {
