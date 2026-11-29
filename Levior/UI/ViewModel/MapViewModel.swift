@@ -267,20 +267,31 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
     private func performSearch(_ query: String, isFullSearch: Bool) async {
         isSearching = true
         searchEmptyHint = false
+        let partialHandler: @Sendable ([GeocodedPlace]) -> Void = { [weak self] partial in
+            Task { @MainActor in
+                guard let self, self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
+                if !partial.isEmpty {
+                    self.searchResults = partial
+                }
+            }
+        }
+
         let list: [GeocodedPlace]
         if isFullSearch {
             list = await GeocodingClient.shared.search(
                 query: query,
                 biasCenter: viewportCenter,
                 amapKey: config.amapWebKey,
-                tiandituToken: config.tiandituToken
+                tiandituToken: config.tiandituToken,
+                onPartial: partialHandler
             )
         } else {
             list = await GeocodingClient.shared.suggest(
                 query: query,
                 biasCenter: viewportCenter,
                 amapKey: config.amapWebKey,
-                tiandituToken: config.tiandituToken
+                tiandituToken: config.tiandituToken,
+                onPartial: partialHandler
             )
         }
         guard !Task.isCancelled else { return }

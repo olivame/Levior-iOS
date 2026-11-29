@@ -24,10 +24,21 @@ final class GeocodingClient {
         return URLSession(configuration: cfg)
     }()
 
+    private let photonSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 2.0
+        cfg.timeoutIntervalForResource = 2.2
+        cfg.httpAdditionalHeaders = [
+            "User-Agent": "Levior-iOS/1.0 (https://github.com/olivame/Levior-iOS)",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
+        ]
+        return URLSession(configuration: cfg)
+    }()
+
     private let fastOverseasSession: URLSession = {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 1.8
-        cfg.timeoutIntervalForResource = 2.0
+        cfg.timeoutIntervalForRequest = 1.6
+        cfg.timeoutIntervalForResource = 1.8
         cfg.httpAdditionalHeaders = [
             "User-Agent": "Levior-iOS/1.0 (https://github.com/olivame/Levior-iOS)",
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
@@ -41,7 +52,8 @@ final class GeocodingClient {
         query: String,
         biasCenter: GeoPoint,
         amapKey: String,
-        tiandituToken: String
+        tiandituToken: String,
+        onPartial: (@Sendable ([GeocodedPlace]) -> Void)? = nil
     ) async -> [GeocodedPlace] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
@@ -68,14 +80,15 @@ final class GeocodingClient {
             if !tdt.isEmpty { return tdt }
         }
 
-        return await searchChinaFirstFree(query: q, biasCenter: biasCenter)
+        return await searchChinaFirstFree(query: q, biasCenter: biasCenter, onPartial: onPartial)
     }
 
     func search(
         query: String,
         biasCenter: GeoPoint,
         amapKey: String,
-        tiandituToken: String
+        tiandituToken: String,
+        onPartial: (@Sendable ([GeocodedPlace]) -> Void)? = nil
     ) async -> [GeocodedPlace] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
@@ -102,7 +115,7 @@ final class GeocodingClient {
             if !tdtList.isEmpty { return tdtList }
         }
 
-        return await searchChinaFirstFree(query: q, biasCenter: biasCenter)
+        return await searchChinaFirstFree(query: q, biasCenter: biasCenter, onPartial: onPartial)
     }
 
     private func parseLocalCoordinate(_ input: String, biasCenter: GeoPoint) -> GeocodedPlace? {
@@ -118,29 +131,37 @@ final class GeocodingClient {
         )
     }
 
-    // MARK: - Key-Free Mainland China Parallel Multi-Engine Pipeline
+    // MARK: - Key-Free Mainland China Progressive Two-Phase Multi-Engine Pipeline
 
-    private func searchChinaFirstFree(query: String, biasCenter: GeoPoint) async -> [GeocodedPlace] {
+    private func searchChinaFirstFree(
+        query: String,
+        biasCenter: GeoPoint,
+        onPartial: (@Sendable ([GeocodedPlace]) -> Void)? = nil
+    ) async -> [GeocodedPlace] {
         let offline = ChinaOfflineGazetteer.match(query: query, biasCenter: biasCenter)
 
+        // Phase 1 (~250-450ms): Fast AutoNavi-backed MKLocalSearch + 0ms offline gazetteer -> immediate UI paint!
         let mkResults = await searchMapKit(query: query, biasCenter: biasCenter)
-        // Fast path: AutoNavi-backed MKLocalSearch responds in ~250-450ms in Mainland China;
-        // return immediately when >= 2 hits (or >= 1 hit + offline hits) so overseas timeouts never stall UI!
-        if mkResults.count >= 2 || (!mkResults.isEmpty && !offline.isEmpty) {
-            let merged = deduplicateAndRank(mkResults + offline, query: query, biasCenter: biasCenter)
-            return Array(merged.prefix(12))
+        let phase1 = Array(deduplicateAndRank(mkResults + offline, query: query, biasCenter: biasCenter).prefix(12))
+        if !phase1.isEmpty {
+            onPartial?(phase1)
+        }
+        if phase1.count >= 8 || Task.isCancelled {
+            return phase1
         }
 
+        // Phase 2 (~350-900ms, capped <= 2.0s): Rich AutoNavi MKLocalSearchCompleter + China-Direct Photon (+ ArcGIS if still sparse)
+        async let completerTask = searchMapKitCompleterResolved(query: query, biasCenter: biasCenter, maxResolve: 6)
         async let photonTask = searchPhoton(query: query, biasCenter: biasCenter)
-        async let arcgisTask = searchArcGis(query: query, biasCenter: biasCenter)
-        async let nomTask = searchNominatim(query: query, biasCenter: biasCenter)
+        let needArcGis = phase1.count < 3
+        async let arcgisTask = needArcGis ? searchArcGis(query: query, biasCenter: biasCenter) : []
 
-        let (photonResults, arcgisResults, nomResults) = await (photonTask, arcgisTask, nomTask)
+        let (compResults, photonResults, arcgisResults) = await (completerTask, photonTask, arcgisTask)
         var merged: [GeocodedPlace] = []
         merged.append(contentsOf: mkResults)
+        merged.append(contentsOf: compResults)
         merged.append(contentsOf: photonResults)
         merged.append(contentsOf: arcgisResults)
-        merged.append(contentsOf: nomResults)
         merged.append(contentsOf: offline)
 
         return Array(deduplicateAndRank(merged, query: query, biasCenter: biasCenter).prefix(12))
@@ -296,6 +317,35 @@ final class GeocodingClient {
         return await runMapKitSearch(query: query, biasCenter: biasCenter, boundedMeters: nil)
     }
 
+    private func mapItemToPlace(_ item: MKMapItem, biasCenter: GeoPoint) -> GeocodedPlace? {
+        let coord = item.placemark.coordinate
+        guard CLLocationCoordinate2DIsValid(coord) else { return nil }
+        let sys: CoordinateSystem = CoordinateConverter.isOutOfChina(lat: coord.latitude, lon: coord.longitude)
+            ? .wgs84
+            : .gcj02
+        let wgs = GeoPoint(latitude: coord.latitude, longitude: coord.longitude, system: sys).toWgs84()
+        guard wgs.isValid else { return nil }
+        let title = item.name ?? item.placemark.name ?? "未知地点"
+        let rawParts = [
+            item.placemark.locality,
+            item.placemark.subLocality,
+            item.placemark.thoroughfare,
+            item.placemark.subThoroughfare
+        ].compactMap { $0 }.filter { !$0.isEmpty && $0 != title }
+        var uniqueParts: [String] = []
+        for p in rawParts where !uniqueParts.contains(p) { uniqueParts.append(p) }
+        let cleanAddr = uniqueParts.joined(separator: " · ")
+        let mappedCat = Self.mapApplePoiCategory(item.pointOfInterestCategory)
+        return GeocodedPlace(
+            name: title,
+            address: cleanAddr,
+            category: Self.inferCategoryFromName(title, fallback: mappedCat),
+            point: wgs,
+            distanceMeters: CoordinateConverter.distanceMeters(biasCenter, wgs),
+            source: "系统地图"
+        )
+    }
+
     private func runMapKitSearch(query: String, biasCenter: GeoPoint, boundedMeters: Double?) async -> [GeocodedPlace] {
         let req = MKLocalSearch.Request()
         req.naturalLanguageQuery = query
@@ -311,33 +361,47 @@ final class GeocodingClient {
         }
         let search = MKLocalSearch(request: req)
         guard let resp = try? await search.start() else { return [] }
-        return resp.mapItems.compactMap { item in
-            let coord = item.placemark.coordinate
-            guard CLLocationCoordinate2DIsValid(coord) else { return nil }
-            let sys: CoordinateSystem = CoordinateConverter.isOutOfChina(lat: coord.latitude, lon: coord.longitude)
-                ? .wgs84
-                : .gcj02
-            let wgs = GeoPoint(latitude: coord.latitude, longitude: coord.longitude, system: sys).toWgs84()
-            guard wgs.isValid else { return nil }
-            let title = item.name ?? item.placemark.name ?? "未知地点"
-            let rawParts = [
-                item.placemark.locality,
-                item.placemark.subLocality,
-                item.placemark.thoroughfare,
-                item.placemark.subThoroughfare
-            ].compactMap { $0 }.filter { !$0.isEmpty && $0 != title }
-            var uniqueParts: [String] = []
-            for p in rawParts where !uniqueParts.contains(p) { uniqueParts.append(p) }
-            let cleanAddr = uniqueParts.joined(separator: " · ")
-            let mappedCat = Self.mapApplePoiCategory(item.pointOfInterestCategory)
-            return GeocodedPlace(
-                name: title,
-                address: cleanAddr,
-                category: Self.inferCategoryFromName(title, fallback: mappedCat),
-                point: wgs,
-                distanceMeters: CoordinateConverter.distanceMeters(biasCenter, wgs),
-                source: "系统地图"
-            )
+        return resp.mapItems.compactMap { mapItemToPlace($0, biasCenter: biasCenter) }
+    }
+
+    /// Uses Apple's AutoNavi-backed `MKLocalSearchCompleter` to fetch rich Chinese POI autocomplete suggestions,
+    /// then resolves top suggestions in parallel into coordinate-bearing `GeocodedPlace` entries.
+    private func searchMapKitCompleterResolved(
+        query: String,
+        biasCenter: GeoPoint,
+        maxResolve: Int
+    ) async -> [GeocodedPlace] {
+        let biasForMapKit = CoordinateConverter.isOutOfChina(lat: biasCenter.latitude, lon: biasCenter.longitude)
+            ? biasCenter
+            : biasCenter.toSystem(.gcj02)
+        let region = MKCoordinateRegion(
+            center: biasForMapKit.clCoordinate,
+            latitudinalMeters: 120_000,
+            longitudinalMeters: 120_000
+        )
+
+        let completions = await MKCompleterFetcher.fetch(query: query, region: region, timeoutMs: 1_200)
+        guard !completions.isEmpty else { return [] }
+
+        // Keep concrete POI/address completions (skip generic "附近搜索" category prompts)
+        let concrete = completions.filter { !$0.title.isEmpty && $0.subtitle != "附近搜索" }
+        let slice = Array(concrete.prefix(maxResolve))
+        guard !slice.isEmpty else { return [] }
+
+        return await withTaskGroup(of: [GeocodedPlace].self) { group in
+            for comp in slice {
+                group.addTask { [self] in
+                    let req = MKLocalSearch.Request(completion: comp)
+                    let search = MKLocalSearch(request: req)
+                    guard let resp = try? await search.start() else { return [] }
+                    return resp.mapItems.prefix(2).compactMap { self.mapItemToPlace($0, biasCenter: biasCenter) }
+                }
+            }
+            var collected: [GeocodedPlace] = []
+            for await batch in group {
+                collected.append(contentsOf: batch)
+            }
+            return collected
         }
     }
 
@@ -354,7 +418,7 @@ final class GeocodingClient {
             URLQueryItem(name: "location_bias_scale", value: "0.25")
         ]
         guard let url = comps?.url,
-              let (data, resp) = try? await session.data(from: url),
+              let (data, resp) = try? await photonSession.data(from: url),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let features = root["features"] as? [[String: Any]] else {
@@ -892,5 +956,58 @@ final class GeocodingClient {
             if va != vb { return va > vb ? 1 : -1 }
         }
         return 0
+    }
+}
+
+/// MainActor-isolated one-shot bridge for `MKLocalSearchCompleter` with strict timeout protection.
+@MainActor
+private final class MKCompleterFetcher: NSObject, MKLocalSearchCompleterDelegate {
+    private let completer = MKLocalSearchCompleter()
+    private var continuation: CheckedContinuation<[MKLocalSearchCompletion], Never>?
+    private var selfRetain: MKCompleterFetcher?
+    private var finished = false
+
+    static func fetch(
+        query: String,
+        region: MKCoordinateRegion,
+        timeoutMs: UInt64
+    ) async -> [MKLocalSearchCompletion] {
+        await withCheckedContinuation { cont in
+            let fetcher = MKCompleterFetcher()
+            fetcher.continuation = cont
+            fetcher.selfRetain = fetcher
+            fetcher.completer.delegate = fetcher
+            fetcher.completer.resultTypes = [.pointOfInterest, .address]
+            fetcher.completer.region = region
+            fetcher.completer.queryFragment = query
+
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: timeoutMs * 1_000_000)
+                fetcher.complete(with: fetcher.completer.results)
+            }
+        }
+    }
+
+    private func complete(with results: [MKLocalSearchCompletion]) {
+        guard !finished else { return }
+        finished = true
+        completer.cancel()
+        completer.delegate = nil
+        let cont = continuation
+        continuation = nil
+        selfRetain = nil
+        cont?.resume(returning: results)
+    }
+
+    nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+        Task { @MainActor in
+            self.complete(with: completer.results)
+        }
+    }
+
+    nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
+        Task { @MainActor in
+            self.complete(with: [])
+        }
     }
 }
