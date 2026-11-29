@@ -36,9 +36,9 @@ struct MainMapScreen: View {
     var body: some View {
         GeometryReader { geo in
             let isCompactSE = geo.size.height < 720
-            let railButtonSize: CGFloat = isCompactSE ? 36 : 40
-            let outerPad: CGFloat = isCompactSE ? 10 : 14
-            let drawerWidth = min(310, geo.size.width * 0.78)
+            let railButtonSize: CGFloat = isCompactSE ? 38 : 42
+            let outerPad: CGFloat = isCompactSE ? 12 : 14
+            let drawerWidth = min(312, geo.size.width * 0.78)
 
             ZStack {
                 ChinaTileMapView(
@@ -68,16 +68,15 @@ struct MainMapScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 if viewModel.isCrosshairPickMode || viewModel.isMultiPointDrawMode {
-                    CrosshairReticleView()
+                    CrosshairReticleView(isDark: isDarkBackdrop)
                         .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .bottom) {
                 // Bottom Stack: Tool Rail + Route Playback / Crosshair / Multi-Draw + Anchor Card
-                VStack(spacing: isCompactSE ? 8 : 10) {
+                VStack(spacing: isCompactSE ? 9 : 11) {
                     if !viewModel.isSearchPanelOpen {
                         HStack(alignment: .bottom, spacing: 8) {
-                            // Optional Draggable / Collapsible Mini Joystick on Left (yields space if LayerPicker is open on compact SE3)
                             if viewModel.joystickVisible && !(isCompactSE && viewModel.showLayerPicker) {
                                 FloatingMiniJoystickView(
                                     mode: viewModel.joystickMotionMode,
@@ -187,16 +186,17 @@ struct MainMapScreen: View {
                         )
                     }
 
-                    // Bottom Preview Card OR Active Anchor Card
+                    // Bottom Preview Card OR Active Anchor Card (Android 24pt rounded glass sheet)
                     LeviorGlassCard(
                         glassEnabled: viewModel.config.glassEffectEnabled,
                         isDarkBackdrop: isDarkBackdrop,
-                        cornerRadius: isCompactSE ? 18 : 22
+                        cornerRadius: isCompactSE ? 22 : 24
                     ) {
                         if let preview = viewModel.previewPlace {
                             SearchPreviewCardContent(
                                 place: preview,
                                 displaySystem: viewModel.config.displaySystem,
+                                isDarkBackdrop: isDarkBackdrop,
                                 compact: isCompactSE,
                                 onBack: { viewModel.returnToSearchList() },
                                 onDismiss: { viewModel.previewPlace = nil },
@@ -211,6 +211,7 @@ struct MainMapScreen: View {
                                 altitudeMeters: viewModel.currentDisplayAltitude,
                                 isFavorited: viewModel.isCurrentAnchorFavorited,
                                 running: viewModel.sessionState.runningSnapshot,
+                                isDarkBackdrop: isDarkBackdrop,
                                 compact: isCompactSE,
                                 onBookmark: { viewModel.toggleFavoriteCurrentAnchor() },
                                 onStartOrStop: { viewModel.startOrStopSimulation() },
@@ -220,19 +221,29 @@ struct MainMapScreen: View {
                     }
                 }
                 .padding(.horizontal, outerPad)
-                .padding(.bottom, isCompactSE ? 8 : 10)
+                .padding(.bottom, isCompactSE ? 10 : 12)
             }
             .overlay(alignment: .top) {
-                // 4. Top Bar: Standalone 44pt Sidebar Button + Search Capsule + Dropdown
+                // Top Bar: Standalone 44pt Circular Sidebar Button (iOS reliability) + Android Search Pill
                 VStack(spacing: 8) {
                     HStack(spacing: 8) {
-                        // Standalone 44x44 frosted glass button (zero UITextField hit-test contention)
+                        let btnDim: CGFloat = isCompactSE ? 44 : 46
+                        let circleBorder = LinearGradient(
+                            colors: viewModel.config.glassEffectEnabled
+                                ? (isDarkBackdrop
+                                    ? [Color.white.opacity(0.40), Color.white.opacity(0.14)]
+                                    : [Color.white.opacity(0.86), LeviorPalette.deepInk.opacity(0.12)])
+                                : [LeviorPalette.hairline(isDark: isDarkBackdrop), LeviorPalette.hairline(isDark: isDarkBackdrop)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+
                         Button {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             searchFocused = false
                             viewModel.isSearchPanelOpen = false
                             viewModel.showLayerPicker = false
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
                                 viewModel.isDrawerOpen = true
                             }
                         } label: {
@@ -241,21 +252,27 @@ struct MainMapScreen: View {
                                     .fill(
                                         viewModel.config.glassEffectEnabled
                                         ? AnyShapeStyle(.ultraThinMaterial)
-                                        : AnyShapeStyle(isDarkBackdrop ? Color(white: 0.12) : Color(white: 0.98))
+                                        : AnyShapeStyle(isDarkBackdrop ? LeviorPalette.darkSurface.opacity(0.97) : LeviorPalette.pureWhite.opacity(0.97))
                                     )
-                                    .frame(width: isCompactSE ? 42 : 44, height: isCompactSE ? 42 : 44)
+                                    .overlay(
+                                        Circle().fill(
+                                            LinearGradient(
+                                                colors: [Color.white.opacity(viewModel.config.glassEffectEnabled ? (isDarkBackdrop ? 0.06 : 0.24) : 0), .clear],
+                                                startPoint: .top,
+                                                endPoint: .center
+                                            )
+                                        )
+                                    )
+                                    .frame(width: btnDim, height: btnDim)
                                     .overlay(
                                         Circle()
-                                            .strokeBorder(
-                                                isDarkBackdrop ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
-                                                lineWidth: 0.8
-                                            )
+                                            .strokeBorder(circleBorder, lineWidth: 1.0)
                                     )
-                                    .shadow(color: Color.black.opacity(isDarkBackdrop ? 0.28 : 0.10), radius: 8, x: 0, y: 3)
+                                    .shadow(color: Color.black.opacity(isDarkBackdrop ? 0.24 : 0.08), radius: 8, x: 0, y: 3)
                                     .overlay {
                                         Image(systemName: "line.3.horizontal")
-                                            .font(.system(size: 17, weight: .bold))
-                                            .foregroundStyle(Color.primary)
+                                            .font(.system(size: 17, weight: .semibold))
+                                            .foregroundStyle(LeviorPalette.primaryInk(isDark: isDarkBackdrop))
                                     }
 
                                 if viewModel.config.backendMode == .directCLSimulation && !viewModel.isDirectEntitlementReady {
@@ -269,17 +286,17 @@ struct MainMapScreen: View {
                         }
                         .buttonStyle(.borderless)
 
-                        // Search Input Capsule
+                        // Search Input Capsule (matches Android 24pt glass search pill)
                         LeviorGlassCard(
                             glassEnabled: viewModel.config.glassEffectEnabled,
                             isDarkBackdrop: isDarkBackdrop,
-                            cornerRadius: 22
+                            cornerRadius: btnDim / 2
                         ) {
                             HStack(spacing: 6) {
                                 Image(systemName: "magnifyingglass")
                                     .font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.leading, 6)
+                                    .foregroundStyle(LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true))
+                                    .padding(.leading, 8)
 
                                 TextField("搜索地点、经纬度或分享链接", text: Binding(
                                     get: { viewModel.searchQuery },
@@ -287,6 +304,7 @@ struct MainMapScreen: View {
                                 ))
                                 .focused($searchFocused)
                                 .font(.system(size: isCompactSE ? 14 : 15))
+                                .foregroundStyle(LeviorPalette.primaryInk(isDark: isDarkBackdrop))
                                 .submitLabel(.search)
                                 .onSubmit {
                                     searchFocused = false
@@ -302,7 +320,7 @@ struct MainMapScreen: View {
                                 if viewModel.isSearching {
                                     ProgressView()
                                         .scaleEffect(0.8)
-                                        .padding(.trailing, 4)
+                                        .padding(.trailing, 6)
                                 } else if !viewModel.searchQuery.isEmpty || viewModel.isSearchPanelOpen {
                                     Button {
                                         viewModel.searchQuery = ""
@@ -311,15 +329,16 @@ struct MainMapScreen: View {
                                         viewModel.isSearchPanelOpen = false
                                     } label: {
                                         Image(systemName: "xmark.circle.fill")
-                                            .foregroundStyle(.secondary)
+                                            .font(.system(size: 16))
+                                            .foregroundStyle(LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true))
                                             .frame(width: 32, height: 32)
                                             .contentShape(Rectangle())
                                     }
                                     .buttonStyle(LeviorTapButtonStyle())
                                 }
                             }
-                            .frame(height: isCompactSE ? 42 : 44)
-                            .padding(.horizontal, 6)
+                            .frame(height: btnDim)
+                            .padding(.trailing, 4)
                         }
                     }
 
@@ -327,18 +346,19 @@ struct MainMapScreen: View {
                         LeviorGlassCard(
                             glassEnabled: viewModel.config.glassEffectEnabled,
                             isDarkBackdrop: isDarkBackdrop,
-                            cornerRadius: 16
+                            cornerRadius: 18
                         ) {
                             HStack(spacing: 8) {
                                 Image(systemName: "link")
-                                    .foregroundStyle(LeviorPalette.accent)
+                                    .foregroundStyle(LeviorPalette.accent(isDark: isDarkBackdrop))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("剪贴板位置 · \(clipPlace.name)")
                                         .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(LeviorPalette.primaryInk(isDark: isDarkBackdrop))
                                         .lineLimit(1)
                                     Text("\(clipPlace.source) · \(clipPlace.point.toSystem(viewModel.config.displaySystem).formatTabular(4))")
                                         .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true))
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 4)
@@ -346,19 +366,21 @@ struct MainMapScreen: View {
                                     viewModel.previewClipboardPlace()
                                 }
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10)
+                                .foregroundStyle(LeviorPalette.ctaContent(isDark: isDarkBackdrop))
+                                .padding(.horizontal, 11)
                                 .padding(.vertical, 5)
-                                .background(Capsule().fill(LeviorPalette.accent))
+                                .background(Capsule().fill(LeviorPalette.ctaContainer(isDark: isDarkBackdrop)))
+                                .buttonStyle(LeviorTapButtonStyle())
 
                                 Button {
                                     viewModel.clipboardDetectedPlace = nil
                                 } label: {
                                     Image(systemName: "xmark")
                                         .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true))
                                         .frame(width: 24, height: 24)
                                 }
+                                .buttonStyle(LeviorTapButtonStyle())
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
@@ -369,7 +391,7 @@ struct MainMapScreen: View {
                         LeviorGlassCard(
                             glassEnabled: viewModel.config.glassEffectEnabled,
                             isDarkBackdrop: isDarkBackdrop,
-                            cornerRadius: 18
+                            cornerRadius: 20
                         ) {
                             SearchDropdownPanel(
                                 query: viewModel.searchQuery,
@@ -378,6 +400,7 @@ struct MainMapScreen: View {
                                 categories: quickCategories,
                                 displaySystem: viewModel.config.displaySystem,
                                 hasEnhancedKey: viewModel.config.hasEnhancedSearchKey,
+                                isDarkBackdrop: isDarkBackdrop,
                                 maxHeight: isCompactSE ? 260 : 340,
                                 onPickCategoryOrRecent: { q in
                                     searchFocused = false
@@ -404,10 +427,10 @@ struct MainMapScreen: View {
                 .padding(.top, isCompactSE ? 8 : 10)
             }
             .overlay {
-                // 5. Always-Mounted Smooth Offset Glass Drawer + Scrim
+                // Edge-Flush Android-Style Glass Drawer + Lighter Scrim
                 ZStack(alignment: .leading) {
                     Color.black
-                        .opacity(viewModel.isDrawerOpen ? 0.28 : 0.0)
+                        .opacity(viewModel.isDrawerOpen ? 0.16 : 0.0)
                         .ignoresSafeArea()
                         .onTapGesture {
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
@@ -415,34 +438,39 @@ struct MainMapScreen: View {
                             }
                         }
 
-                    LibraryDrawerView(viewModel: viewModel)
-                        .frame(width: drawerWidth)
-                        .frame(maxHeight: .infinity)
-                        .offset(x: viewModel.isDrawerOpen ? 0 : -(drawerWidth + 64))
-                        .opacity(viewModel.isDrawerOpen ? 1.0 : 0.0)
-                        .gesture(
-                            DragGesture(minimumDistance: 20)
-                                .onEnded { val in
-                                    if val.translation.width < -35 {
-                                        withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
-                                            viewModel.isDrawerOpen = false
-                                        }
+                    LibraryDrawerView(
+                        viewModel: viewModel,
+                        topSafeInset: geo.safeAreaInsets.top,
+                        bottomSafeInset: geo.safeAreaInsets.bottom
+                    )
+                    .frame(width: drawerWidth)
+                    .frame(maxHeight: .infinity)
+                    .ignoresSafeArea(.container, edges: [.top, .bottom, .leading])
+                    .offset(x: viewModel.isDrawerOpen ? 0 : -(drawerWidth + 64))
+                    .opacity(viewModel.isDrawerOpen ? 1.0 : 0.0)
+                    .gesture(
+                        DragGesture(minimumDistance: 20)
+                            .onEnded { val in
+                                if val.translation.width < -35 {
+                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                                        viewModel.isDrawerOpen = false
                                     }
                                 }
-                        )
+                            }
+                    )
                 }
                 .allowsHitTesting(viewModel.isDrawerOpen)
                 .animation(.spring(response: 0.26, dampingFraction: 0.88), value: viewModel.isDrawerOpen)
             }
-            .overlay(alignment: .top) {
+            .overlay(alignment: .bottom) {
                 if let toast = viewModel.toastMessage {
                     Text(toast)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(Capsule().fill(Color.black.opacity(0.78)))
-                        .padding(.top, isCompactSE ? 58 : 64)
+                        .background(Capsule().fill(LeviorPalette.graphite.opacity(0.88)))
+                        .padding(.bottom, viewModel.isDrawerOpen ? 68 : (isCompactSE ? 132 : 148))
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
@@ -451,13 +479,13 @@ struct MainMapScreen: View {
         }
         .sheet(isPresented: $viewModel.showRouteSheet) {
             RoutePlannerSheet(viewModel: viewModel)
-                .presentationDetents([.fraction(0.78), .large])
+                .presentationDetents([.fraction(0.80), .large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $viewModel.showSettingsSheet) {
             SettingsSheetView(viewModel: viewModel)
                 .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
+                .presentationDragIndicator(.hidden)
         }
         .sheet(isPresented: $viewModel.showCoordinateAlert) {
             CoordinateInputSheet(
@@ -466,7 +494,8 @@ struct MainMapScreen: View {
             ) { lat, lon, sys in
                 viewModel.submitManualCoordinates(latText: lat, lonText: lon, system: sys)
             }
-            .presentationDetents([.height(310)])
+            .presentationDetents([.height(330)])
+            .presentationDragIndicator(.visible)
         }
     }
 
@@ -480,32 +509,35 @@ struct MainMapScreen: View {
 // MARK: - Subcomponents
 
 private struct CrosshairReticleView: View {
+    let isDark: Bool
+
     var body: some View {
+        let accent = LeviorPalette.accent(isDark: isDark)
         ZStack {
             Circle()
-                .stroke(Color.white.opacity(0.85), lineWidth: 3.2)
+                .stroke(Color.white.opacity(0.88), lineWidth: 3.2)
                 .frame(width: 30, height: 30)
             Circle()
-                .stroke(LeviorPalette.accent, lineWidth: 1.8)
+                .stroke(accent, lineWidth: 1.8)
                 .frame(width: 30, height: 30)
             Rectangle()
-                .fill(LeviorPalette.accent)
+                .fill(accent)
                 .frame(width: 10, height: 1.8)
                 .offset(x: -17)
             Rectangle()
-                .fill(LeviorPalette.accent)
+                .fill(accent)
                 .frame(width: 10, height: 1.8)
                 .offset(x: 17)
             Rectangle()
-                .fill(LeviorPalette.accent)
+                .fill(accent)
                 .frame(width: 1.8, height: 10)
                 .offset(y: -17)
             Rectangle()
-                .fill(LeviorPalette.accent)
+                .fill(accent)
                 .frame(width: 1.8, height: 10)
                 .offset(y: 17)
             Circle()
-                .fill(LeviorPalette.accent)
+                .fill(accent)
                 .frame(width: 5, height: 5)
         }
     }
@@ -527,7 +559,7 @@ private struct FloatingToolsRail: View {
     let onToggleJoystick: () -> Void
 
     var body: some View {
-        LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 20) {
+        LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 24) {
             VStack(spacing: 0) {
                 railBtn("square.3.layers.3d", active: layerOpen, action: onToggleLayers)
                 divider
@@ -546,14 +578,16 @@ private struct FloatingToolsRail: View {
     }
 
     private var divider: some View {
-        Divider().frame(width: 20)
+        Rectangle()
+            .fill(LeviorPalette.hairline(isDark: isDarkBackdrop, glassHud: true))
+            .frame(width: 22, height: 0.75)
     }
 
     private func railBtn(_ icon: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(active ? LeviorPalette.accent : Color.primary)
+                .foregroundStyle(active ? LeviorPalette.accent(isDark: isDarkBackdrop) : LeviorPalette.primaryInk(isDark: isDarkBackdrop))
                 .frame(width: buttonSize, height: buttonSize)
                 .contentShape(Rectangle())
         }
@@ -570,7 +604,7 @@ private struct LayerQuickPickerBar: View {
     private let presets: [MapStylePreset] = [.standard, .satellite, .minimalLight, .minimalDark]
 
     var body: some View {
-        LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 16) {
+        LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 18) {
             HStack(spacing: 4) {
                 ForEach(presets) { p in
                     let active = p == selected
@@ -579,12 +613,19 @@ private struct LayerQuickPickerBar: View {
                     } label: {
                         Text(p.shortLabel)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(active ? .white : .primary)
-                            .padding(.horizontal, 9)
+                            .foregroundStyle(
+                                active
+                                ? LeviorPalette.ctaContent(isDark: isDarkBackdrop)
+                                : LeviorPalette.primaryInk(isDark: isDarkBackdrop)
+                            )
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(active ? LeviorPalette.accent : Color.secondary.opacity(0.14))
+                                Capsule().fill(
+                                    active
+                                    ? LeviorPalette.ctaContainer(isDark: isDarkBackdrop)
+                                    : Color.clear
+                                )
                             )
                     }
                     .buttonStyle(LeviorTapButtonStyle())
@@ -602,35 +643,54 @@ private struct ActiveAnchorCardContent: View {
     let altitudeMeters: Double
     let isFavorited: Bool
     let running: MockSessionState.RunningSnapshot?
+    let isDarkBackdrop: Bool
     let compact: Bool
     let onBookmark: () -> Void
     let onStartOrStop: () -> Void
     let onTogglePause: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
-            HStack(alignment: .center, spacing: 8) {
-                LeviorStatusDot(active: running != nil, paused: running?.isPaused == true)
+        let primaryInk = LeviorPalette.primaryInk(isDark: isDarkBackdrop)
+        let secondaryInk = LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true)
+        let accent = LeviorPalette.accent(isDark: isDarkBackdrop)
+
+        VStack(alignment: .leading, spacing: compact ? 10 : 12) {
+            HStack(alignment: .center, spacing: 6) {
+                LeviorStatusDot(
+                    active: running != nil,
+                    paused: running?.isPaused == true,
+                    isDark: isDarkBackdrop,
+                    size: 9
+                )
+
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
-                        .font(.system(size: compact ? 15 : 16, weight: .semibold))
+                        .font(.system(size: compact ? 16 : 17, weight: .semibold))
+                        .foregroundStyle(primaryInk)
+                        .leviorGlassTextShadow(isDark: isDarkBackdrop)
                         .lineLimit(1)
+
                     if !address.isEmpty && address != name {
                         Text(address)
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(secondaryInk)
+                            .leviorGlassTextShadow(isDark: isDarkBackdrop)
                             .lineLimit(1)
                     }
+
                     Text("\(point.formatTabular(5)) · 海拔 \(Int(altitudeMeters.rounded()))m")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(secondaryInk)
+                        .leviorGlassTextShadow(isDark: isDarkBackdrop)
                         .lineLimit(1)
                 }
+
                 Spacer(minLength: 4)
+
                 Button(action: onBookmark) {
                     Image(systemName: isFavorited ? "bookmark.fill" : "bookmark")
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(isFavorited ? LeviorPalette.accent : Color.secondary)
+                        .foregroundStyle(isFavorited ? accent : secondaryInk)
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }
@@ -643,13 +703,17 @@ private struct ActiveAnchorCardContent: View {
                         Image(systemName: running != nil ? "stop.fill" : "play.fill")
                             .font(.system(size: 13, weight: .bold))
                         Text(running != nil ? "停止模拟" : "开始模拟")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 14.5, weight: .semibold))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(running != nil ? Color.white : LeviorPalette.ctaContent(isDark: isDarkBackdrop))
                     .frame(maxWidth: .infinity)
-                    .frame(height: compact ? 38 : 42)
+                    .frame(height: compact ? 42 : 46)
                     .background(
-                        Capsule().fill(running != nil ? LeviorPalette.destructive : LeviorPalette.accent)
+                        Capsule().fill(
+                            running != nil
+                            ? LeviorPalette.stopContainer(isDark: isDarkBackdrop)
+                            : LeviorPalette.ctaContainer(isDark: isDarkBackdrop)
+                        )
                     )
                 }
                 .buttonStyle(LeviorTapButtonStyle())
@@ -658,21 +722,29 @@ private struct ActiveAnchorCardContent: View {
                     Button(action: onTogglePause) {
                         Image(systemName: running.isPaused ? "play.fill" : "pause.fill")
                             .font(.system(size: 14, weight: .bold))
-                            .frame(width: compact ? 38 : 42, height: compact ? 38 : 42)
-                            .background(Circle().fill(Color.secondary.opacity(0.18)))
+                            .foregroundStyle(primaryInk)
+                            .frame(width: compact ? 42 : 46, height: compact ? 42 : 46)
+                            .background(
+                                Circle()
+                                    .fill(Color.white.opacity(isDarkBackdrop ? 0.12 : 0.45))
+                                    .overlay(
+                                        Circle().strokeBorder(LeviorPalette.hairline(isDark: isDarkBackdrop, glassHud: true), lineWidth: 1)
+                                    )
+                            )
                     }
                     .buttonStyle(LeviorTapButtonStyle())
                 }
             }
         }
-        .padding(.horizontal, compact ? 12 : 15)
-        .padding(.vertical, compact ? 10 : 12)
+        .padding(.horizontal, compact ? 14 : 16)
+        .padding(.vertical, compact ? 12 : 14)
     }
 }
 
 private struct SearchPreviewCardContent: View {
     let place: GeocodedPlace
     let displaySystem: CoordinateSystem
+    let isDarkBackdrop: Bool
     let compact: Bool
     let onBack: () -> Void
     let onDismiss: () -> Void
@@ -680,41 +752,50 @@ private struct SearchPreviewCardContent: View {
     let onConfirm: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
+        let primaryInk = LeviorPalette.primaryInk(isDark: isDarkBackdrop)
+        let secondaryInk = LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true)
+        let accent = LeviorPalette.accent(isDark: isDarkBackdrop)
+        let accentSoft = LeviorPalette.accentSoft(isDark: isDarkBackdrop)
+
+        VStack(alignment: .leading, spacing: compact ? 10 : 12) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(LeviorPalette.accent)
-                    .frame(width: 8, height: 8)
+                    .fill(accent)
+                    .frame(width: 9, height: 9)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(place.name)
-                            .font(.system(size: compact ? 15 : 16, weight: .semibold))
+                            .font(.system(size: compact ? 15.5 : 16.5, weight: .semibold))
+                            .foregroundStyle(primaryInk)
+                            .leviorGlassTextShadow(isDark: isDarkBackdrop)
                             .lineLimit(1)
                         if !place.category.isEmpty {
                             Text(place.category)
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(LeviorPalette.accent)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(RoundedRectangle(cornerRadius: 4).fill(LeviorPalette.accentSoft))
+                                .foregroundStyle(accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(accentSoft))
                         }
                     }
                     if !place.address.isEmpty && place.address != place.name {
                         Text(place.address)
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(secondaryInk)
+                            .leviorGlassTextShadow(isDark: isDarkBackdrop)
                             .lineLimit(1)
                     }
                     Text("预览中 · \(place.point.toSystem(displaySystem).formatTabular(5))")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(secondaryInk)
+                        .leviorGlassTextShadow(isDark: isDarkBackdrop)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(secondaryInk)
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(LeviorTapButtonStyle())
@@ -728,9 +809,14 @@ private struct SearchPreviewCardContent: View {
                         Text("返回")
                             .font(.system(size: 13, weight: .semibold))
                     }
+                    .foregroundStyle(primaryInk)
                     .padding(.horizontal, 12)
-                    .frame(height: compact ? 36 : 40)
-                    .background(Capsule().fill(Color.secondary.opacity(0.16)))
+                    .frame(height: compact ? 38 : 42)
+                    .background(
+                        Capsule()
+                            .fill(Color.white.opacity(isDarkBackdrop ? 0.10 : 0.45))
+                            .overlay(Capsule().strokeBorder(LeviorPalette.hairline(isDark: isDarkBackdrop, glassHud: true), lineWidth: 1))
+                    )
                 }
                 .buttonStyle(LeviorTapButtonStyle())
 
@@ -741,10 +827,14 @@ private struct SearchPreviewCardContent: View {
                         Text("路线")
                             .font(.system(size: 13, weight: .semibold))
                     }
-                    .foregroundStyle(LeviorPalette.accent)
+                    .foregroundStyle(accent)
                     .padding(.horizontal, 12)
-                    .frame(height: compact ? 36 : 40)
-                    .background(Capsule().fill(LeviorPalette.accentSoft))
+                    .frame(height: compact ? 38 : 42)
+                    .background(
+                        Capsule()
+                            .fill(accentSoft)
+                            .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 1))
+                    )
                 }
                 .buttonStyle(LeviorTapButtonStyle())
 
@@ -755,16 +845,16 @@ private struct SearchPreviewCardContent: View {
                         Text("设为落点")
                             .font(.system(size: 14, weight: .semibold))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(LeviorPalette.ctaContent(isDark: isDarkBackdrop))
                     .frame(maxWidth: .infinity)
-                    .frame(height: compact ? 36 : 40)
-                    .background(Capsule().fill(LeviorPalette.accent))
+                    .frame(height: compact ? 38 : 42)
+                    .background(Capsule().fill(LeviorPalette.ctaContainer(isDark: isDarkBackdrop)))
                 }
                 .buttonStyle(LeviorTapButtonStyle())
             }
         }
-        .padding(.horizontal, compact ? 12 : 15)
-        .padding(.vertical, compact ? 10 : 12)
+        .padding(.horizontal, compact ? 14 : 16)
+        .padding(.vertical, compact ? 12 : 14)
     }
 }
 
@@ -778,21 +868,30 @@ private struct CrosshairConfirmBannerView: View {
     let onConfirm: () -> Void
 
     var body: some View {
-        LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 16) {
+        let primaryInk = LeviorPalette.primaryInk(isDark: isDarkBackdrop)
+        let secondaryInk = LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true)
+
+        LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 18) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(primaryInk)
                     Text(centerPoint.formatTabular(4))
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(secondaryInk)
                 }
                 Spacer(minLength: 4)
                 Button("取消", action: onCancel)
                     .font(.system(size: 12, weight: .medium))
-                    .padding(.horizontal, 10)
+                    .foregroundStyle(primaryInk)
+                    .padding(.horizontal, 11)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.secondary.opacity(0.16)))
+                    .background(
+                        Capsule()
+                            .fill(Color.white.opacity(isDarkBackdrop ? 0.10 : 0.45))
+                            .overlay(Capsule().strokeBorder(LeviorPalette.hairline(isDark: isDarkBackdrop, glassHud: true), lineWidth: 1))
+                    )
                     .buttonStyle(LeviorTapButtonStyle())
 
                 Button(action: onConfirm) {
@@ -802,15 +901,15 @@ private struct CrosshairConfirmBannerView: View {
                         Text(confirmLabel)
                             .font(.system(size: 12, weight: .semibold))
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
+                    .foregroundStyle(LeviorPalette.ctaContent(isDark: isDarkBackdrop))
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(LeviorPalette.accent))
+                    .background(Capsule().fill(LeviorPalette.ctaContainer(isDark: isDarkBackdrop)))
                 }
                 .buttonStyle(LeviorTapButtonStyle())
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 9)
         }
     }
 }
@@ -826,34 +925,49 @@ private struct MultiStopDrawBannerView: View {
     let onFinish: () -> Void
 
     var body: some View {
-        LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 16) {
-            VStack(spacing: 7) {
+        let primaryInk = LeviorPalette.primaryInk(isDark: isDarkBackdrop)
+        let secondaryInk = LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true)
+        let accent = LeviorPalette.accent(isDark: isDarkBackdrop)
+        let accentSoft = LeviorPalette.accentSoft(isDark: isDarkBackdrop)
+
+        LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 18) {
+            VStack(spacing: 8) {
                 HStack {
                     Text("连续打点 · 已选 \(pointCount) 点")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(primaryInk)
                     Spacer()
                     Text(centerPoint.formatTabular(4))
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(secondaryInk)
                 }
                 HStack(spacing: 6) {
                     Button("取消", action: onCancel)
                         .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(primaryInk)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.secondary.opacity(0.16)))
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(isDarkBackdrop ? 0.10 : 0.45))
+                                .overlay(Capsule().strokeBorder(LeviorPalette.hairline(isDark: isDarkBackdrop, glassHud: true), lineWidth: 1))
+                        )
                         .buttonStyle(LeviorTapButtonStyle())
 
                     Button("撤销", action: onUndo)
                         .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(primaryInk)
                         .opacity(pointCount > 0 ? 1.0 : 0.4)
                         .disabled(pointCount == 0)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.secondary.opacity(0.16)))
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(isDarkBackdrop ? 0.10 : 0.45))
+                                .overlay(Capsule().strokeBorder(LeviorPalette.hairline(isDark: isDarkBackdrop, glassHud: true), lineWidth: 1))
+                        )
                         .buttonStyle(LeviorTapButtonStyle())
 
-                    let addTint = isDarkBackdrop ? Color(red: 0.42, green: 0.74, blue: 1.0) : LeviorPalette.accent
                     Button(action: onAddPoint) {
                         HStack(spacing: 3) {
                             Image(systemName: "plus")
@@ -861,10 +975,14 @@ private struct MultiStopDrawBannerView: View {
                             Text("加点")
                                 .font(.system(size: 12, weight: .semibold))
                         }
-                        .foregroundStyle(addTint)
+                        .foregroundStyle(accent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(addTint.opacity(isDarkBackdrop ? 0.24 : 0.14)))
+                        .background(
+                            Capsule()
+                                .fill(accentSoft)
+                                .overlay(Capsule().strokeBorder(accent.opacity(0.32), lineWidth: 1))
+                        )
                     }
                     .buttonStyle(LeviorTapButtonStyle())
 
@@ -875,17 +993,19 @@ private struct MultiStopDrawBannerView: View {
                             Text("完成")
                                 .font(.system(size: 12, weight: .semibold))
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(pointCount >= 2 ? LeviorPalette.ctaContent(isDark: isDarkBackdrop) : Color.white.opacity(0.75))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(pointCount >= 2 ? LeviorPalette.accent : Color.gray.opacity(0.4)))
+                        .background(
+                            Capsule().fill(pointCount >= 2 ? LeviorPalette.ctaContainer(isDark: isDarkBackdrop) : Color.gray.opacity(0.45))
+                        )
                     }
                     .disabled(pointCount < 2)
                     .buttonStyle(LeviorTapButtonStyle())
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 9)
         }
     }
 }
@@ -904,36 +1024,45 @@ private struct RoutePlaybackStripView: View {
         let multStr = playback.speedMultiplier.truncatingRemainder(dividingBy: 1.0) == 0
             ? "\(Int(playback.speedMultiplier))x"
             : String(format: "%.1fx", playback.speedMultiplier)
+        let primaryInk = LeviorPalette.primaryInk(isDark: isDarkBackdrop)
+        let secondaryInk = LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true)
+        let accent = LeviorPalette.accent(isDark: isDarkBackdrop)
 
-        LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 16) {
+        LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 18) {
             VStack(spacing: 4) {
                 HStack(spacing: 6) {
                     Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(LeviorPalette.accent)
+                        .foregroundStyle(accent)
                     Text("\(playback.route.name) (\(String(format: "%.1f", km)) km)")
                         .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(primaryInk)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Button(multStr, action: onCycleSpeed)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(LeviorPalette.accent)
-                        .padding(.horizontal, 7)
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(LeviorPalette.accentSoft))
+                        .background(Capsule().fill(LeviorPalette.accentSoft(isDark: isDarkBackdrop)))
                         .buttonStyle(LeviorTapButtonStyle())
 
                     Button(playback.loopMode.label, action: onCycleLoop)
                         .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 7)
+                        .foregroundStyle(primaryInk)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.secondary.opacity(0.16)))
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(isDarkBackdrop ? 0.10 : 0.45))
+                                .overlay(Capsule().strokeBorder(LeviorPalette.hairline(isDark: isDarkBackdrop, glassHud: true), lineWidth: 1))
+                        )
                         .buttonStyle(LeviorTapButtonStyle())
 
                     Button(action: onStop) {
                         Image(systemName: "xmark")
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(secondaryInk)
                             .frame(width: 22, height: 22)
                     }
                     .buttonStyle(LeviorTapButtonStyle())
@@ -947,16 +1076,16 @@ private struct RoutePlaybackStripView: View {
                         ),
                         in: 0...1
                     )
-                    .tint(LeviorPalette.accent)
+                    .tint(accent)
 
                     Text(playback.isFinished ? "已到达" : "\(Int((playback.progress * 100).rounded()))%")
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(secondaryInk)
                         .frame(width: 42, alignment: .trailing)
                 }
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
     }
 }
@@ -974,6 +1103,9 @@ private struct FloatingMiniJoystickView: View {
     private let maxRadius: CGFloat = 28
 
     var body: some View {
+        let accent = LeviorPalette.accent(isDark: isDarkBackdrop)
+        let secondaryInk = LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true)
+
         if isCollapsed {
             LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 21) {
                 Button {
@@ -983,21 +1115,21 @@ private struct FloatingMiniJoystickView: View {
                 } label: {
                     Image(systemName: "gamecontroller.fill")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(LeviorPalette.accent)
+                        .foregroundStyle(accent)
                         .frame(width: 42, height: 42)
                 }
                 .buttonStyle(LeviorTapButtonStyle())
             }
         } else {
-            LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 20) {
+            LeviorGlassCard(glassEnabled: glassEnabled, isDarkBackdrop: isDarkBackdrop, cornerRadius: 22) {
                 VStack(spacing: 6) {
                     HStack(spacing: 6) {
                         Button(mode.label, action: onCycleMode)
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(LeviorPalette.accent)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(LeviorPalette.accentSoft))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(LeviorPalette.accentSoft(isDark: isDarkBackdrop)))
                             .buttonStyle(LeviorTapButtonStyle())
 
                         Button {
@@ -1007,7 +1139,7 @@ private struct FloatingMiniJoystickView: View {
                         } label: {
                             Image(systemName: "arrow.down.right.and.arrow.up.left")
                                 .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(secondaryInk)
                                 .frame(width: 24, height: 24)
                         }
                         .buttonStyle(LeviorTapButtonStyle())
@@ -1015,7 +1147,7 @@ private struct FloatingMiniJoystickView: View {
                         Button(action: onClose) {
                             Image(systemName: "xmark")
                                 .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(secondaryInk)
                                 .frame(width: 24, height: 24)
                         }
                         .buttonStyle(LeviorTapButtonStyle())
@@ -1023,14 +1155,15 @@ private struct FloatingMiniJoystickView: View {
 
                     ZStack {
                         Circle()
-                            .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1.2)
-                            .background(Circle().fill(Color.secondary.opacity(0.08)))
+                            .strokeBorder(LeviorPalette.hairline(isDark: isDarkBackdrop, glassHud: true), lineWidth: 1.2)
+                            .background(Circle().fill(Color.white.opacity(isDarkBackdrop ? 0.06 : 0.28)))
                             .frame(width: 78, height: 78)
 
                         Circle()
-                            .fill(LeviorPalette.accent)
+                            .fill(LeviorPalette.ctaContainer(isDark: isDarkBackdrop))
                             .frame(width: 26, height: 26)
-                            .shadow(color: LeviorPalette.accent.opacity(0.35), radius: 4)
+                            .overlay(Circle().strokeBorder(accent, lineWidth: 2))
+                            .shadow(color: Color.black.opacity(0.22), radius: 4)
                             .offset(knobOffset)
                             .gesture(
                                 DragGesture(minimumDistance: 0)
@@ -1041,7 +1174,6 @@ private struct FloatingMiniJoystickView: View {
                                         let clamped = min(maxRadius, dist)
                                         if dist > 0.5 {
                                             knobOffset = CGSize(width: dx / dist * clamped, height: dy / dist * clamped)
-                                            // Map screen (dx right = East 90°, dy up = North 0°)
                                             let bearing = (atan2(dx, -dy) * 180.0 / .pi + 360.0).truncatingRemainder(dividingBy: 360.0)
                                             let mag = Double(clamped / maxRadius)
                                             onVectorChange(JoystickVector(angleDegrees: bearing, magnitude: mag))
@@ -1069,6 +1201,7 @@ private struct SearchDropdownPanel: View {
     let categories: [String]
     let displaySystem: CoordinateSystem
     let hasEnhancedKey: Bool
+    let isDarkBackdrop: Bool
     let maxHeight: CGFloat
     let onPickCategoryOrRecent: (String) -> Void
     let onClearRecent: () -> Void
@@ -1094,127 +1227,140 @@ private struct SearchDropdownPanel: View {
     }
 
     private var panelContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(categories, id: \.self) { cat in
-                                Button(cat) {
-                                    onPickCategoryOrRecent(cat)
-                                }
-                                .font(.system(size: 12, weight: .medium))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(Color.secondary.opacity(0.14)))
-                                .buttonStyle(LeviorTapButtonStyle())
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                    }
+        let primaryInk = LeviorPalette.primaryInk(isDark: isDarkBackdrop)
+        let secondaryInk = LeviorPalette.secondaryInk(isDark: isDarkBackdrop, glassHud: true)
+        let accent = LeviorPalette.accent(isDark: isDarkBackdrop)
+        let accentSoft = LeviorPalette.accentSoft(isDark: isDarkBackdrop)
+        let hairline = LeviorPalette.hairline(isDark: isDarkBackdrop, glassHud: true)
 
-                    if !recentSearches.isEmpty {
-                        Divider()
-                        HStack {
-                            Text("最近搜索")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("清空", action: onClearRecent)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.top, 8)
-                        .padding(.bottom, 4)
-
-                        ForEach(recentSearches, id: \.self) { item in
-                            Button {
-                                onPickCategoryOrRecent(item)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "clock")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.secondary)
-                                    Text(item)
-                                        .font(.system(size: 13))
-                                        .lineLimit(1)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .contentShape(Rectangle())
+        return VStack(alignment: .leading, spacing: 0) {
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(categories, id: \.self) { cat in
+                            Button(cat) {
+                                onPickCategoryOrRecent(cat)
                             }
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(primaryInk)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule()
+                                    .fill(Color.white.opacity(isDarkBackdrop ? 0.08 : 0.42))
+                                    .overlay(Capsule().strokeBorder(hairline, lineWidth: 1))
+                            )
                             .buttonStyle(LeviorTapButtonStyle())
                         }
                     }
-                } else if !results.isEmpty {
-                    ForEach(results) { item in
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                }
+
+                if !recentSearches.isEmpty {
+                    Rectangle().fill(hairline).frame(height: 0.75)
+                    HStack {
+                        Text("最近搜索")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(secondaryInk)
+                        Spacer()
+                        Button("清空", action: onClearRecent)
+                            .font(.system(size: 11))
+                            .foregroundStyle(secondaryInk)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+
+                    ForEach(recentSearches, id: \.self) { item in
                         Button {
-                            onPickResult(item)
+                            onPickCategoryOrRecent(item)
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: "mappin.circle.fill")
-                                    .foregroundStyle(LeviorPalette.accent)
-                                    .font(.system(size: 16))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 5) {
-                                        Text(item.name)
-                                            .font(.system(size: 14, weight: .medium))
-                                            .lineLimit(1)
-                                        if !item.category.isEmpty {
-                                            Text(item.category)
-                                                .font(.system(size: 10, weight: .semibold))
-                                                .foregroundStyle(LeviorPalette.accent)
-                                                .padding(.horizontal, 4)
-                                                .padding(.vertical, 1)
-                                                .background(RoundedRectangle(cornerRadius: 4).fill(LeviorPalette.accentSoft))
-                                        }
-                                    }
-                                    Text(item.address.isEmpty ? item.point.toSystem(displaySystem).formatTabular(5) : item.address)
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 4)
-                                if let dist = item.distanceMeters {
-                                    Text(MapViewModel.formatDistance(dist))
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                }
+                                Image(systemName: "clock")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(secondaryInk)
+                                Text(item)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(primaryInk)
+                                    .lineLimit(1)
+                                Spacer()
                             }
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
+                            .padding(.vertical, 8)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(LeviorTapButtonStyle())
-                        Divider().padding(.leading, 36)
                     }
-                } else {
-                    Text("输入地名搜索，或直接粘贴经纬度 / 分享链接")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .padding(14)
                 }
-
-                if !hasEnhancedKey {
-                    Divider()
-                    Button(action: onOpenSettings) {
-                        HStack {
-                            Text("配置免费高德 / 天地图 Key 增强精细 POI 检索")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Spacer()
-                            Text("去配置")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(LeviorPalette.accent)
+            } else if !results.isEmpty {
+                ForEach(results) { item in
+                    Button {
+                        onPickResult(item)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "mappin.circle.fill")
+                                .foregroundStyle(accent)
+                                .font(.system(size: 16))
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text(item.name)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(primaryInk)
+                                        .lineLimit(1)
+                                    if !item.category.isEmpty {
+                                        Text(item.category)
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(accent)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(accentSoft))
+                                    }
+                                }
+                                Text(item.address.isEmpty ? item.point.toSystem(displaySystem).formatTabular(5) : item.address)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(secondaryInk)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            if let dist = item.distanceMeters {
+                                Text(MapViewModel.formatDistance(dist))
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(secondaryInk)
+                            }
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(LeviorTapButtonStyle())
+                    Rectangle().fill(hairline).frame(height: 0.75).padding(.leading, 36)
                 }
+            } else {
+                Text("输入地名搜索，或直接粘贴经纬度 / 分享链接")
+                    .font(.system(size: 12))
+                    .foregroundStyle(secondaryInk)
+                    .padding(14)
+            }
+
+            if !hasEnhancedKey {
+                Rectangle().fill(hairline).frame(height: 0.75)
+                Button(action: onOpenSettings) {
+                    HStack {
+                        Text("配置免费高德 / 天地图 Key 增强精细 POI 检索")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(secondaryInk)
+                            .lineLimit(1)
+                        Spacer()
+                        Text("去配置")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                }
+                .buttonStyle(LeviorTapButtonStyle())
+            }
         }
     }
 }
@@ -1225,6 +1371,7 @@ private struct CoordinateInputSheet: View {
     let onConfirm: (String, String, CoordinateSystem) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var system: CoordinateSystem
     @State private var latText: String
     @State private var lonText: String
@@ -1240,33 +1387,92 @@ private struct CoordinateInputSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Picker("坐标系", selection: $system) {
-                    ForEach(CoordinateSystem.allCases) { cs in
-                        Text(cs.code).tag(cs)
-                    }
-                }
-                .pickerStyle(.segmented)
+        let isDark = colorScheme == .dark
+        let primaryInk = LeviorPalette.primaryInk(isDark: isDark)
+        let secondaryInk = LeviorPalette.secondaryInk(isDark: isDark)
+        let accent = LeviorPalette.accent(isDark: isDark)
 
-                TextField("纬度 Latitude (-90 ~ 90)", text: $latText)
-                    .keyboardType(.numbersAndPunctuation)
-                TextField("经度 Longitude (-180 ~ 180)", text: $lonText)
-                    .keyboardType(.numbersAndPunctuation)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("输入坐标落点")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(primaryInk)
+                Spacer()
+                Button("取消") { dismiss() }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(secondaryInk)
             }
-            .navigationTitle("输入坐标落点")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("落点") {
-                        onConfirm(latText, lonText, system)
-                        dismiss()
+
+            HStack(spacing: 6) {
+                ForEach(CoordinateSystem.allCases) { cs in
+                    let active = cs == system
+                    Button {
+                        system = cs
+                    } label: {
+                        Text(cs.code)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(active ? accent : primaryInk)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(active ? LeviorPalette.accentSoft(isDark: isDark) : LeviorPalette.cardSurface(isDark: isDark))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(active ? accent : LeviorPalette.hairline(isDark: isDark), lineWidth: 1)
+                            )
                     }
+                    .buttonStyle(LeviorTapButtonStyle())
                 }
             }
+
+            LeviorHairlineCard(isDark: isDark, cornerRadius: 14) {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("纬度")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(secondaryInk)
+                            .frame(width: 44, alignment: .leading)
+                        TextField("-90 ~ 90", text: $latText)
+                            .font(.system(size: 14, design: .monospaced))
+                            .keyboardType(.numbersAndPunctuation)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 11)
+
+                    Rectangle().fill(LeviorPalette.hairline(isDark: isDark)).frame(height: 1)
+
+                    HStack {
+                        Text("经度")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(secondaryInk)
+                            .frame(width: 44, alignment: .leading)
+                        TextField("-180 ~ 180", text: $lonText)
+                            .font(.system(size: 14, design: .monospaced))
+                            .keyboardType(.numbersAndPunctuation)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 11)
+                }
+            }
+
+            Button {
+                onConfirm(latText, lonText, system)
+                dismiss()
+            } label: {
+                Text("确认落点")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(LeviorPalette.ctaContent(isDark: isDark))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Capsule().fill(LeviorPalette.ctaContainer(isDark: isDark)))
+            }
+            .buttonStyle(LeviorTapButtonStyle())
+
+            Spacer(minLength: 0)
         }
+        .padding(18)
+        .background(LeviorPalette.pageBackground(isDark: isDark).ignoresSafeArea())
     }
 }

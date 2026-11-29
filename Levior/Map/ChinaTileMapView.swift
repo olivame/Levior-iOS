@@ -352,7 +352,7 @@ struct ChinaTileMapView: UIViewRepresentable {
             }
             if let poly = overlay as? MKPolyline {
                 let r = MKPolylineRenderer(polyline: poly)
-                r.strokeColor = UIColor(red: 0.145, green: 0.388, blue: 0.922, alpha: 0.92) // Cobalt #2563EB
+                r.strokeColor = UIColor(red: 0.0, green: 0.478, blue: 1.0, alpha: 0.92) // Apple Cobalt #007AFF
                 r.lineWidth = 4.5
                 r.lineCap = .round
                 r.lineJoin = .round
@@ -380,31 +380,41 @@ struct ChinaTileMapView: UIViewRepresentable {
 
             let size: CGFloat
             let fill: UIColor
+            let haloColor: UIColor
             let haloAlpha: CGFloat
             switch role {
             case .activeMock:
-                size = 30
-                fill = UIColor(red: 0.145, green: 0.388, blue: 0.922, alpha: 1.0) // Cobalt live dot
-                haloAlpha = 0.26
+                // Android active live mock dot: Apple Cobalt #007AFF + white ring + cobalt halo
+                size = 32
+                fill = UIColor(red: 0.0, green: 0.478, blue: 1.0, alpha: 1.0)
+                haloColor = fill
+                haloAlpha = 0.24
             case .selectedAnchor:
-                size = 24
-                fill = UIColor(red: 0.086, green: 0.639, blue: 0.290, alpha: 1.0) // Emerald anchor
-                haloAlpha = 0.20
+                // Android idle selected anchor: Matte Graphite #14171D + crisp white ring + RingGray halo
+                size = 26
+                fill = UIColor(red: 0.078, green: 0.090, blue: 0.114, alpha: 1.0)
+                haloColor = UIColor(red: 0.580, green: 0.639, blue: 0.722, alpha: 1.0)
+                haloAlpha = 0.28
             case .previewPlace:
-                size = 24
-                fill = UIColor(red: 0.02, green: 0.52, blue: 0.78, alpha: 1.0) // Sky preview
+                // Search preview pin: Apple Cobalt #007AFF
+                size = 26
+                fill = UIColor(red: 0.0, green: 0.478, blue: 1.0, alpha: 1.0)
+                haloColor = fill
                 haloAlpha = 0.22
             case .routeStart:
                 size = 16
                 fill = UIColor(red: 0.086, green: 0.639, blue: 0.290, alpha: 1.0)
+                haloColor = fill
                 haloAlpha = 0.0
             case .routeWaypoint:
                 size = 14
                 fill = UIColor.white
+                haloColor = fill
                 haloAlpha = 0.0
             case .routeEnd:
                 size = 16
                 fill = UIColor(red: 0.863, green: 0.149, blue: 0.149, alpha: 1.0)
+                haloColor = fill
                 haloAlpha = 0.0
             }
 
@@ -412,10 +422,10 @@ struct ChinaTileMapView: UIViewRepresentable {
             let img = renderer.image { ctx in
                 let cg = ctx.cgContext
                 if haloAlpha > 0 {
-                    cg.setFillColor(fill.withAlphaComponent(haloAlpha).cgColor)
+                    cg.setFillColor(haloColor.withAlphaComponent(haloAlpha).cgColor)
                     cg.fillEllipse(in: CGRect(x: 0, y: 0, width: size, height: size))
                 }
-                let innerInset: CGFloat = haloAlpha > 0 ? 5.0 : 1.5
+                let innerInset: CGFloat = haloAlpha > 0 ? 5.5 : 1.5
                 let dotRect = CGRect(
                     x: innerInset,
                     y: innerInset,
@@ -425,14 +435,14 @@ struct ChinaTileMapView: UIViewRepresentable {
                 if role == .routeWaypoint {
                     cg.setFillColor(UIColor.white.cgColor)
                     cg.fillEllipse(in: dotRect)
-                    cg.setStrokeColor(UIColor(red: 0.145, green: 0.388, blue: 0.922, alpha: 1.0).cgColor)
+                    cg.setStrokeColor(UIColor(red: 0.0, green: 0.478, blue: 1.0, alpha: 1.0).cgColor)
                     cg.setLineWidth(2.4)
                     cg.strokeEllipse(in: dotRect.insetBy(dx: 1.2, dy: 1.2))
                 } else {
                     cg.setFillColor(UIColor.white.cgColor)
                     cg.fillEllipse(in: dotRect)
                     cg.setFillColor(fill.cgColor)
-                    cg.fillEllipse(in: dotRect.insetBy(dx: 2.2, dy: 2.2))
+                    cg.fillEllipse(in: dotRect.insetBy(dx: 2.3, dy: 2.3))
                 }
             }
             cachedImages[role] = img

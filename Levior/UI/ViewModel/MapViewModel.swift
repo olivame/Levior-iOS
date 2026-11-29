@@ -104,19 +104,15 @@ final class MapViewModel: NSObject, ObservableObject, CLLocationManagerDelegate 
         engine.updateConfig(loadedCfg)
 
         engine.$sessionState
-            .receive(on: RunLoop.main)
             .assign(to: &$sessionState)
 
         engine.$routePlayback
-            .receive(on: RunLoop.main)
             .assign(to: &$routePlayback)
 
         engine.$joystickVisible
-            .receive(on: RunLoop.main)
             .assign(to: &$joystickVisible)
 
         engine.$joystickMotionMode
-            .receive(on: RunLoop.main)
             .assign(to: &$joystickMotionMode)
     }
 
