@@ -417,7 +417,12 @@ final class GeocodingClient {
             let body = (json["body"] as? String) ?? ""
             let htmlUrl = (json["html_url"] as? String) ?? "https://github.com/olivame/Levior-iOS/releases"
             let assets = (json["assets"] as? [[String: Any]]) ?? []
-            let ipaAsset = assets.first { (($0["name"] as? String) ?? "").lowercased().hasSuffix(".ipa") }
+            let preferTroll = CLSimulationBridge.shared.hasSimulationEntitlement
+            let preferredKeyword = preferTroll ? "trollstore" : "sideload"
+            let ipaAsset = assets.first {
+                let nm = (($0["name"] as? String) ?? "").lowercased()
+                return nm.hasSuffix(".ipa") && nm.contains(preferredKeyword)
+            } ?? assets.first { (($0["name"] as? String) ?? "").lowercased().hasSuffix(".ipa") }
             return .success(
                 AppReleaseInfo(
                     versionName: remoteVer.isEmpty ? currentVersion : remoteVer,

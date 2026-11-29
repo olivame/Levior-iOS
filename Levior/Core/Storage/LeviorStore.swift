@@ -34,7 +34,11 @@ final class LeviorStore {
     }
 
     func loadConfig() -> MockConfig {
-        load("config.json", defaultValue: MockConfig())
+        var defaultCfg = MockConfig()
+        defaultCfg.backendMode = CLSimulationBridge.shared.hasSimulationEntitlement
+            ? .directCLSimulation
+            : .ideviceTunnel
+        return load("config.json", defaultValue: defaultCfg)
     }
 
     func saveConfig(_ config: MockConfig) {

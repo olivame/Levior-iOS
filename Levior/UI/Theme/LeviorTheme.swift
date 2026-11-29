@@ -91,8 +91,8 @@ struct LeviorGlassCard<Content: View>: View {
                         isDarkBackdrop ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
                         lineWidth: 0.8
                     )
+                    .allowsHitTesting(false)
             }
-            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .shadow(color: Color.black.opacity(isDarkBackdrop ? 0.28 : 0.10), radius: 10, x: 0, y: 4)
     }
 }

@@ -1,4 +1,4 @@
-name: Build TrollStore IPA
+name: Build Dual IPAs (TrollStore + Sideload)
 
 on:
   push:
@@ -46,28 +46,32 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Fake-sign with TrollStore / Jailbreak entitlements via ldid
+      - name: Package Dual IPAs (Sideload clean + TrollStore entitled)
         run: |
-          APP_PATH="build/Build/Products/Release-iphoneos/Levior.app"
-          test -d "$APP_PATH"
-          ldid -SConfig/Levior.entitlements "$APP_PATH/Levior"
-          echo "=== Verified embedded entitlements ==="
-          ldid -e "$APP_PATH/Levior"
+          APP_SRC="build/Build/Products/Release-iphoneos/Levior.app"
+          test -d "$APP_SRC"
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_SRC/Info.plist")
+          rm -rf dist stage_sideload stage_troll
+          mkdir -p dist stage_sideload/Payload stage_troll/Payload
 
-      - name: Package .ipa for TrollStore & Jailbreak
-        run: |
-          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/Build/Products/Release-iphoneos/Levior.app/Info.plist)
-          rm -rf Payload dist
-          mkdir -p Payload dist
-          cp -R build/Build/Products/Release-iphoneos/Levior.app Payload/
-          IPA_NAME="Levior-iOS-v${VERSION}-TrollStore.ipa"
-          zip -qry "dist/${IPA_NAME}" Payload
-          ls -lh "dist/${IPA_NAME}"
+          # 1. Standard Sideload IPA (zero private entitlements — compatible with SideStore / AltStore / Sideloadly / Feather / 爱思自签)
+          cp -R "$APP_SRC" stage_sideload/Payload/
+          ldid -S stage_sideload/Payload/Levior.app/Levior
+          (cd stage_sideload && zip -qry "../dist/Levior-iOS-v${VERSION}-Sideload.ipa" Payload)
 
-      - name: Upload .ipa Artifact
+          # 2. TrollStore / Jailbreak IPA (with com.apple.locationd.simulation + platform-application)
+          cp -R "$APP_SRC" stage_troll/Payload/
+          ldid -SConfig/Levior.entitlements stage_troll/Payload/Levior.app/Levior
+          echo "=== Verified TrollStore embedded entitlements ==="
+          ldid -e stage_troll/Payload/Levior.app/Levior
+          (cd stage_troll && zip -qry "../dist/Levior-iOS-v${VERSION}-TrollStore.ipa" Payload)
+
+          ls -lh dist/*.ipa
+
+      - name: Upload Dual IPA Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Levior-iOS-TrollStore-IPA
+          name: Levior-iOS-IPAs
           path: dist/*.ipa
           if-no-files-found: error
           retention-days: 30

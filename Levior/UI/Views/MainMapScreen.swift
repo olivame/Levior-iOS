@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct MainMapScreen: View {
     @ObservedObject var viewModel: MapViewModel
@@ -38,9 +39,9 @@ struct MainMapScreen: View {
             let isCompactSE = geo.size.height < 720
             let railButtonSize: CGFloat = isCompactSE ? 36 : 40
             let outerPad: CGFloat = isCompactSE ? 10 : 14
+            let drawerWidth = min(310, geo.size.width * 0.78)
 
             ZStack {
-                // 1. Full-Bleed Mainland China Direct Map Canvas
                 ChinaTileMapView(
                     stylePreset: viewModel.config.mapStylePreset,
                     tiandituToken: viewModel.config.tiandituToken,
@@ -64,19 +65,17 @@ struct MainMapScreen: View {
                     }
                 )
                 .ignoresSafeArea()
-                .zIndex(0)
-
-                // 2. Precision Center Crosshair Reticle
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
                 if viewModel.isCrosshairPickMode || viewModel.isMultiPointDrawMode {
                     CrosshairReticleView()
                         .allowsHitTesting(false)
-                        .zIndex(1)
                 }
-
-                // 3. Bottom Stack: Tool Rail + Route Playback / Crosshair / Multi-Draw + Anchor Card
+            }
+            .overlay(alignment: .bottom) {
+                // Bottom Stack: Tool Rail + Route Playback / Crosshair / Multi-Draw + Anchor Card
                 VStack(spacing: isCompactSE ? 8 : 10) {
-                    Spacer(minLength: 0)
-
                     if !viewModel.isSearchPanelOpen {
                         HStack(alignment: .bottom, spacing: 8) {
                             // Optional Draggable / Collapsible Mini Joystick on Left
@@ -226,82 +225,106 @@ struct MainMapScreen: View {
                 }
                 .padding(.horizontal, outerPad)
                 .padding(.bottom, isCompactSE ? 8 : 10)
-                .zIndex(2)
-
-                // 4. Top Search Capsule + Clipboard Banner + Dropdown
+            }
+            .overlay(alignment: .top) {
+                // 4. Top Bar: Standalone 44pt Sidebar Button + Search Capsule + Dropdown
                 VStack(spacing: 8) {
-                    LeviorGlassCard(
-                        glassEnabled: viewModel.config.glassEffectEnabled,
-                        isDarkBackdrop: isDarkBackdrop,
-                        cornerRadius: 24
-                    ) {
-                        HStack(spacing: 6) {
-                            Button {
-                                searchFocused = false
-                                viewModel.isSearchPanelOpen = false
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                    viewModel.isDrawerOpen = true
-                                }
-                            } label: {
-                                ZStack(alignment: .topTrailing) {
-                                    Image(systemName: "line.3.horizontal")
-                                        .font(.system(size: 17, weight: .semibold))
-                                        .foregroundStyle(Color.primary)
-                                        .frame(width: 44, height: isCompactSE ? 38 : 42)
-                                        .contentShape(Rectangle())
-                                    if viewModel.config.backendMode == .directCLSimulation && !viewModel.isDirectEntitlementReady {
+                    HStack(spacing: 8) {
+                        // Standalone 44x44 frosted glass button (zero UITextField hit-test contention)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            searchFocused = false
+                            viewModel.isSearchPanelOpen = false
+                            viewModel.showLayerPicker = false
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                                viewModel.isDrawerOpen = true
+                            }
+                        } label: {
+                            ZStack(alignment: .topTrailing) {
+                                Circle()
+                                    .fill(
+                                        viewModel.config.glassEffectEnabled
+                                        ? AnyShapeStyle(.ultraThinMaterial)
+                                        : AnyShapeStyle(isDarkBackdrop ? Color(white: 0.12) : Color(white: 0.98))
+                                    )
+                                    .frame(width: isCompactSE ? 42 : 44, height: isCompactSE ? 42 : 44)
+                                    .overlay(
                                         Circle()
-                                            .fill(LeviorPalette.amber)
-                                            .frame(width: 7, height: 7)
-                                            .offset(x: -7, y: 7)
+                                            .strokeBorder(
+                                                isDarkBackdrop ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
+                                                lineWidth: 0.8
+                                            )
+                                    )
+                                    .shadow(color: Color.black.opacity(isDarkBackdrop ? 0.28 : 0.10), radius: 8, x: 0, y: 3)
+                                    .overlay {
+                                        Image(systemName: "line.3.horizontal")
+                                            .font(.system(size: 17, weight: .bold))
+                                            .foregroundStyle(Color.primary)
                                     }
-                                }
-                            }
-                            .buttonStyle(LeviorTapButtonStyle())
 
-                            TextField("搜索地点、粘贴经纬度或分享链接", text: Binding(
-                                get: { viewModel.searchQuery },
-                                set: { viewModel.onSearchQueryChanged($0) }
-                            ))
-                            .focused($searchFocused)
-                            .font(.system(size: isCompactSE ? 14 : 15))
-                            .submitLabel(.search)
-                            .onSubmit {
-                                searchFocused = false
-                                viewModel.submitSearch()
-                            }
-                            .onChange(of: searchFocused) { focused in
-                                if focused {
-                                    viewModel.isSearchPanelOpen = true
-                                    viewModel.showLayerPicker = false
+                                if viewModel.config.backendMode == .directCLSimulation && !viewModel.isDirectEntitlementReady {
+                                    Circle()
+                                        .fill(LeviorPalette.amber)
+                                        .frame(width: 8, height: 8)
+                                        .offset(x: -3, y: 3)
                                 }
                             }
+                            .contentShape(Circle())
+                        }
+                        .buttonStyle(.borderless)
 
-                            if viewModel.isSearching {
-                                ProgressView()
-                                    .scaleEffect(0.8)
-                            } else if !viewModel.searchQuery.isEmpty || viewModel.isSearchPanelOpen {
-                                Button {
-                                    viewModel.searchQuery = ""
-                                    viewModel.searchResults = []
-                                    searchFocused = false
-                                    viewModel.isSearchPanelOpen = false
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 30, height: 30)
-                                }
-                                .buttonStyle(LeviorTapButtonStyle())
-                            } else {
+                        // Search Input Capsule
+                        LeviorGlassCard(
+                            glassEnabled: viewModel.config.glassEffectEnabled,
+                            isDarkBackdrop: isDarkBackdrop,
+                            cornerRadius: 22
+                        ) {
+                            HStack(spacing: 6) {
                                 Image(systemName: "magnifyingglass")
                                     .font(.system(size: 14, weight: .medium))
                                     .foregroundStyle(.secondary)
-                                    .padding(.trailing, 8)
+                                    .padding(.leading, 6)
+
+                                TextField("搜索地点、经纬度或分享链接", text: Binding(
+                                    get: { viewModel.searchQuery },
+                                    set: { viewModel.onSearchQueryChanged($0) }
+                                ))
+                                .focused($searchFocused)
+                                .font(.system(size: isCompactSE ? 14 : 15))
+                                .submitLabel(.search)
+                                .onSubmit {
+                                    searchFocused = false
+                                    viewModel.submitSearch()
+                                }
+                                .onChange(of: searchFocused) { focused in
+                                    if focused {
+                                        viewModel.isSearchPanelOpen = true
+                                        viewModel.showLayerPicker = false
+                                    }
+                                }
+
+                                if viewModel.isSearching {
+                                    ProgressView()
+                                        .scaleEffect(0.8)
+                                        .padding(.trailing, 4)
+                                } else if !viewModel.searchQuery.isEmpty || viewModel.isSearchPanelOpen {
+                                    Button {
+                                        viewModel.searchQuery = ""
+                                        viewModel.searchResults = []
+                                        searchFocused = false
+                                        viewModel.isSearchPanelOpen = false
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 32, height: 32)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
                             }
+                            .frame(height: isCompactSE ? 42 : 44)
+                            .padding(.horizontal, 6)
                         }
-                        .padding(.leading, 4)
-                        .padding(.trailing, 8)
-                        .padding(.vertical, isCompactSE ? 2 : 3)
                     }
 
                     if let clipPlace = viewModel.clipboardDetectedPlace, !viewModel.isSearchPanelOpen {
@@ -380,83 +403,51 @@ struct MainMapScreen: View {
                             )
                         }
                     }
-
-                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, outerPad)
-                .padding(.top, isCompactSE ? 4 : 6)
-                .zIndex(3)
-
-                // 4b. Leading-Edge Swipe-to-Open Gesture Strip
-                if !viewModel.isDrawerOpen && !viewModel.isSearchPanelOpen {
-                    HStack(spacing: 0) {
-                        Color.clear
-                            .frame(width: 18)
-                            .frame(maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                            .gesture(
-                                DragGesture(minimumDistance: 15)
-                                    .onEnded { val in
-                                        if val.translation.width > 30 && abs(val.translation.height) < 90 {
-                                            searchFocused = false
-                                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                                viewModel.isDrawerOpen = true
-                                            }
-                                        }
-                                    }
-                            )
-                        Spacer(minLength: 0)
-                    }
-                    .zIndex(4)
-                }
-
-                // 5. Slide-Out Left Glass Library Drawer
-                if viewModel.isDrawerOpen {
-                    Color.black.opacity(0.24)
+                .padding(.top, isCompactSE ? 8 : 10)
+            }
+            .overlay {
+                // 5. Always-Mounted Smooth Offset Glass Drawer + Scrim
+                ZStack(alignment: .leading) {
+                    Color.black
+                        .opacity(viewModel.isDrawerOpen ? 0.28 : 0.0)
                         .ignoresSafeArea()
-                        .contentShape(Rectangle())
                         .onTapGesture {
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
                                 viewModel.isDrawerOpen = false
                             }
                         }
-                        .zIndex(20)
 
-                    HStack(spacing: 0) {
-                        LibraryDrawerView(viewModel: viewModel)
-                            .frame(width: min(310, geo.size.width * 0.76))
-                            .frame(maxHeight: .infinity)
-                            .gesture(
-                                DragGesture(minimumDistance: 20)
-                                    .onEnded { val in
-                                        if val.translation.width < -35 {
-                                            withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
-                                                viewModel.isDrawerOpen = false
-                                            }
+                    LibraryDrawerView(viewModel: viewModel)
+                        .frame(width: drawerWidth)
+                        .frame(maxHeight: .infinity)
+                        .offset(x: viewModel.isDrawerOpen ? 0 : -(drawerWidth + 24))
+                        .gesture(
+                            DragGesture(minimumDistance: 20)
+                                .onEnded { val in
+                                    if val.translation.width < -35 {
+                                        withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                                            viewModel.isDrawerOpen = false
                                         }
                                     }
-                            )
-                        Spacer(minLength: 0)
-                    }
-                    .transition(.move(edge: .leading))
-                    .zIndex(21)
+                                }
+                        )
                 }
-
-                // 6. Toast Pill
+                .allowsHitTesting(viewModel.isDrawerOpen)
+                .animation(.spring(response: 0.26, dampingFraction: 0.88), value: viewModel.isDrawerOpen)
+            }
+            .overlay(alignment: .top) {
                 if let toast = viewModel.toastMessage {
-                    VStack {
-                        Text(toast)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(Color.black.opacity(0.78)))
-                            .padding(.top, isCompactSE ? 54 : 62)
-                        Spacer()
-                    }
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                    .zIndex(30)
+                    Text(toast)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(Color.black.opacity(0.78)))
+                        .padding(.top, isCompactSE ? 58 : 64)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
                 }
             }
             .environment(\.colorScheme, isDarkBackdrop && viewModel.config.glassEffectEnabled ? .dark : .light)
